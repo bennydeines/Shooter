@@ -1,6 +1,14 @@
 // Menu screens (DOM) with mouse, keyboard and controller navigation.
 import { MODES } from '../game/modes.js';
 import { MAPS } from '../world/maps/index.js';
+import prevNeon from '../assets/maps/neon.jpg';
+import prevDesert from '../assets/maps/desert.jpg';
+import prevArctic from '../assets/maps/arctic.jpg';
+import prevFoundry from '../assets/maps/foundry.jpg';
+import prevJungle from '../assets/maps/jungle.jpg';
+
+// in-engine screenshots of each map (rendered offline, inlined into the build)
+const MAP_PREVIEWS = { neon: prevNeon, desert: prevDesert, arctic: prevArctic, foundry: prevFoundry, jungle: prevJungle };
 import { CHARACTERS, SKIN_UNLOCKS, TEAM_NAMES, TEAM_COLORS } from '../game/characters.js';
 import { WEAPONS, PRIMARIES, SECONDARIES } from '../game/weapons.js';
 import { DIFFICULTY } from '../game/bot.js';
@@ -271,7 +279,9 @@ export class Menu {
       const map = cfg.map === 'random' ? null : MAPS.find((m) => m.id === cfg.map);
       const th = map ? map.theme.sky : { top: 0x101418, horizon: 0x303844 };
       const hex = (c) => '#' + c.toString(16).padStart(6, '0');
-      card.innerHTML = `<div class="mc-bg" style="background:linear-gradient(160deg, ${hex(th.horizon)} 0%, ${hex(th.top)} 70%)"></div>
+      const img = map && MAP_PREVIEWS[map.id];
+      const bg = img ? `background-image:url(${img})` : `background:linear-gradient(160deg, ${hex(th.horizon)} 0%, ${hex(th.top)} 70%)`;
+      card.innerHTML = `<div class="mc-bg" style="${bg}"></div>
         <div class="mc-name">${map ? esc(map.name) : 'ZUFALLSKARTE'}</div><div class="mc-desc">${map ? esc(map.desc) : 'Eine der Karten wird zufällig gewählt.'}</div>
         <div class="mc-mode"><b>${esc(info().name.toUpperCase())}</b><div>${esc(info().desc)}</div></div>`;
     };
@@ -728,6 +738,8 @@ export class Menu {
 
   scr_loading(cfg, mapDef) {
     const s = div('scr loading');
+    const img = MAP_PREVIEWS[mapDef.id];
+    if (img) s.style.background = `radial-gradient(ellipse at center, rgba(2,3,6,0.55) 0%, rgba(2,3,6,0.92) 75%), url(${img}) center/cover`;
     s.innerHTML = `<div class="ld-mode">${esc(MODES[cfg.mode].name.toUpperCase())}</div><div class="ld-map">${esc(mapDef.name.toUpperCase())}</div><div class="ld-bar"><div></div></div><div class="ld-tip">TIPP: ${esc(TIPS[Math.floor(Math.random() * TIPS.length)])}</div>`;
     this.root.appendChild(s);
   }
