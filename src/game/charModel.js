@@ -70,6 +70,15 @@ let DRY = false;
 const DUMMY = new THREE.BufferGeometry();
 // merged per-material geometries per character id (geometry depends only on the character build)
 const GEO_CACHE = new Map();
+// level of detail for in-game characters: 'high' or 'low' (fewer segments, plain boxes)
+let DETAIL = 'high';
+let SEGM = 1;
+const sg = (n, min = 4) => Math.max(min, Math.round(n * SEGM));
+
+/** Chooses the mesh detail for characters created from now on (low for weak GPUs / 3-4 player split). */
+export function setCharacterDetail(level) {
+  DETAIL = level === 'low' ? 'low' : 'high';
+}
 
 /** Tapered, slightly muscular limb hanging from y=0 down to y=-len. */
 function limb(rTop, rBot, len, seg = 14, bulge = 0.1) {
@@ -92,13 +101,13 @@ function limb(rTop, rBot, len, seg = 14, bulge = 0.1) {
     const a = (Math.PI / 2) * (1 - i / 4);
     pts.push(new THREE.Vector2(Math.max(0.0001, Math.sin(a) * rTop), Math.cos(a) * capT * 0.4));
   }
-  return new THREE.LatheGeometry(pts, seg);
+  return new THREE.LatheGeometry(pts, sg(seg, 6));
 }
 
 /** Partial ellipsoid shell (armor plates, visors, pauldrons). */
 function shell(rx, ry, rz, phiStart, phiLen, thetaStart, thetaLen, ws = 20, hs = 10) {
   if (DRY) return DUMMY;
-  const g = new THREE.SphereGeometry(1, ws, hs, phiStart, phiLen, thetaStart, thetaLen);
+  const g = new THREE.SphereGeometry(1, sg(ws, 6), sg(hs, 3), phiStart, phiLen, thetaStart, thetaLen);
   g.scale(rx, ry, rz);
   return g;
 }
@@ -110,22 +119,23 @@ function ell(rx, ry, rz, ws = 18, hs = 12) {
 /** Open cylinder segment (curved plate). theta measured from +Z; front of the body is -Z (theta=PI). */
 function arc(rTop, rBot, h, center, width, seg = 12) {
   if (DRY) return DUMMY;
-  return new THREE.CylinderGeometry(rTop, rBot, h, seg, 1, true, center - width / 2, width);
+  return new THREE.CylinderGeometry(rTop, rBot, h, sg(seg, 3), 1, true, center - width / 2, width);
 }
 
 function rb(w, h, d, r = 0.02, seg = 1) {
   if (DRY) return DUMMY;
+  if (SEGM < 1) return new THREE.BoxGeometry(w, h, d);
   return new RoundedBoxGeometry(w, h, d, seg, Math.min(r, w / 2.2, h / 2.2, d / 2.2));
 }
 
 function cy(rt, rbt, h, seg = 12) {
   if (DRY) return DUMMY;
-  return new THREE.CylinderGeometry(rt, rbt, h, seg);
+  return new THREE.CylinderGeometry(rt, rbt, h, sg(seg, 5));
 }
 
 function tor(R, r, seg = 24, rs = 6) {
   if (DRY) return DUMMY;
-  return new THREE.TorusGeometry(R, r, rs, seg);
+  return new THREE.TorusGeometry(R, r, sg(rs, 3), sg(seg, 8));
 }
 
 const FRONT = Math.PI;
@@ -145,12 +155,15 @@ export class CharacterModel {
     this.deathT = -1;
     this.bones = [];
     this.parts = [];
-    const cached = GEO_CACHE.get(charDef.id);
+    this.cacheKey = charDef.id + '_' + DETAIL;
+    const cached = GEO_CACHE.get(this.cacheKey);
     DRY = !!cached;
+    SEGM = DETAIL === 'low' ? 0.5 : 1;
     try {
       this._build(B);
     } finally {
       DRY = false;
+      SEGM = 1;
     }
     this._finalize(cached);
     this.weapon = null;
@@ -182,7 +195,7 @@ export class CharacterModel {
     this.skeleton = new THREE.Skeleton(this.bones);
     if (!cached) {
       cached = this._mergeParts();
-      GEO_CACHE.set(this.def.id, cached);
+      GEO_CACHE.set(this.cacheKey, cached);
     }
     for (const [mat, geo] of cached) {
       const mesh = new THREE.SkinnedMesh(geo, this.mats[mat]);
@@ -289,7 +302,7 @@ export class CharacterModel {
     const spine = this._bone(hips, 0, 0.08, 0);
     this.spine = spine;
     const prof = [[0.0001, -0.02], [0.12, 0.0], [0.135, 0.08], [0.148, 0.16], [0.175, 0.26], [0.198, 0.36], [0.205, 0.44], [0.19, 0.5], [0.15, 0.555], [0.075, 0.595], [0.0001, 0.6]].map(([r, y]) => new THREE.Vector2(r, y));
-    P(new THREE.LatheGeometry(prof, 22), 'suit', spine, 0, 0, 0, 0, 0, 0, k, 1, 0.72 * k);
+    P(new THREE.LatheGeometry(prof, sg(22, 8)), 'suit', spine, 0, 0, 0, 0, 0, 0, k, 1, 0.72 * k);
     const heavy = k >= 1.1;
     if (heavy) {
       // heavy armor: curved breastplate, back shell, segmented abdomen
@@ -322,7 +335,7 @@ export class CharacterModel {
       P(rb(0.008, 0.05, 0.008, 0.003), 'accent', spine, 0.095 * k, 0.455, -fz - 0.058);
       P(cy(0.02, 0.02, 0.01, 6), 'accent', spine, -0.09 * k, 0.46, -fz - 0.03, Math.PI / 2, 0, 0);
       // lower torso band
-      P(new THREE.CylinderGeometry(0.15, 0.138, 0.1, 18, 1, true), 'dark', spine, 0, 0.17, 0, 0, 0, 0, k, 1, 0.76 * k);
+      P(new THREE.CylinderGeometry(0.15, 0.138, 0.1, sg(18, 8), 1, true), 'dark', spine, 0, 0.17, 0, 0, 0, 0, k, 1, 0.76 * k);
     }
     // collar
     P(tor(0.1, 0.035, 22, 6), 'dark', spine, 0, 0.575, 0, Math.PI / 2, 0, 0, k, 0.85 * k, 1);

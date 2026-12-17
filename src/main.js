@@ -11,6 +11,7 @@ import { Hud } from './ui/hud.js';
 import { Menu } from './ui/menu.js';
 import { Showroom } from './ui/showroom.js';
 import { Game } from './game/game.js';
+import { setCharacterDetail } from './game/charModel.js';
 import { MAPS, mapById } from './world/maps/index.js';
 import { MODES } from './game/modes.js';
 import { settings, profile, save, levelFromXp } from './core/settings.js';
@@ -86,6 +87,14 @@ class App {
     return q;
   }
 
+  /** Lighter character meshes on low quality, or with 3-4 split views on mid-range GPUs. */
+  characterDetail(nPlayers) {
+    const s = settings;
+    let q = s.quality === 'auto' ? this.autoQuality() : s.quality;
+    if (s.quality === 'auto' && nPlayers >= 3) q = q === 'ultra' ? 'high' : q === 'high' ? 'medium' : q;
+    return q === 'low' || (nPlayers >= 3 && q === 'medium') ? 'low' : 'high';
+  }
+
   applySettings() {
     const s = settings;
     let q = s.quality === 'auto' ? this.autoQuality() : s.quality;
@@ -145,6 +154,7 @@ class App {
     // let the loading screen paint before the heavy build
     setTimeout(() => {
       const gcfg = { ...cfg, map: mapId, timeLimit: MODES[cfg.mode].coop ? 0 : cfg.timeLimit };
+      setCharacterDetail(this.characterDetail(cfg.players.length));
       const g = new Game(this, gcfg);
       this.game = g;
       this.applySettings();
