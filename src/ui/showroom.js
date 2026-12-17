@@ -168,9 +168,33 @@ export class Showroom {
       look = new THREE.Vector3(0.15, 1.05, 0);
       cam.fov = 36;
     } else {
-      pos = new THREE.Vector3(0, 2.0, 9.6 / Math.min(1.3, aspect / 1.4));
-      look = new THREE.Vector3(0, 1.35, 0);
+      // lobby: solve camera distance/height so the floor sits just above the highest joined card
+      // and the operators' heads stay below the title; pedestals follow the card centres.
       cam.fov = 40;
+      const tn = Math.tan(THREE.MathUtils.degToRad(20));
+      const A = this.anchors || [-0.7, -0.234, 0.234, 0.7].map((x) => ({ x, top: -0.5, joined: false }));
+      let floor = -0.6;
+      for (const a of A) if (a.joined) floor = Math.max(floor, a.top + 0.02);
+      floor = Math.min(floor, 0.05);
+      const head = 0.74;
+      const dt2 = 1.95 / (head - floor); // = D * tan(fov/2)
+      const D = dt2 / tn;
+      const ch = 0.16 - floor * dt2;
+      this._lobbyD = this._lobbyD === undefined ? D : THREE.MathUtils.lerp(this._lobbyD, D, Math.min(1, dt * 4));
+      this._lobbyH = this._lobbyH === undefined ? ch : THREE.MathUtils.lerp(this._lobbyH, ch, Math.min(1, dt * 4));
+      pos = new THREE.Vector3(0, this._lobbyH, this._lobbyD);
+      look = new THREE.Vector3(0, this._lobbyH, 0);
+      const span = this._lobbyD * tn * aspect;
+      for (let i = 0; i < 4; i++) this.pedestals[i].g.position.x = (A[i] ? A[i].x : (i - 1.5) * 0.46) * span;
+      this.camPos.copy(pos);
+      this.camLook.copy(look);
+    }
+    if (this.override) {
+      pos = this.override.pos;
+      look = this.override.look;
+      cam.fov = this.override.fov || cam.fov;
+      this.camPos.copy(pos);
+      this.camLook.copy(look);
     }
     this.camPos.lerp(pos, Math.min(1, dt * 3));
     this.camLook.lerp(look, Math.min(1, dt * 3));

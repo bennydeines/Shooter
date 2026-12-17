@@ -83,6 +83,21 @@ class GunBuilder {
     return this.add(seg, r * 2, len, r * 2, x, y, z, mat, part, Math.PI / 2, 0, 0);
   }
 
+  /** Picatinny rail on top: base + ribs, centered at (y top surface, z), length along Z. */
+  rail(len, y, z, w = 0.024, mat = 'gunmetal', part = 'body') {
+    this.add('box', w * 0.8, 0.005, len, 0, y + 0.0025, z, mat, part);
+    const n = Math.max(2, Math.floor(len / 0.011));
+    for (let i = 0; i < n; i++) this.add('box', w, 0.005, 0.0055, 0, y + 0.0065, z - len / 2 + (i + 0.5) * (len / n), mat, part);
+    return this;
+  }
+
+  /** Thin colored stripes on both sides of a receiver of half-width hw. */
+  stripes(hw, y, z, len, mat = 'orange', h = 0.007, part = 'body') {
+    this.add('box', 0.002, h, len, hw + 0.001, y, z, mat, part);
+    this.add('box', 0.002, h, len, -hw - 0.001, y, z, mat, part);
+    return this;
+  }
+
   build(pivots = {}) {
     const root = new THREE.Group();
     for (const [part, pm] of this.parts) {
@@ -149,7 +164,8 @@ const BUILDERS = {
   },
   machinepistol(b) {
     b.add('rbox', 0.038, 0.05, 0.2, 0, 0.04, -0.07, 'gunmetal');
-    b.add('box', 0.04, 0.012, 0.1, 0, 0.07, -0.06, 'orange');
+    b.rail(0.11, 0.065, -0.06, 0.02);
+    b.stripes(0.019, 0.045, -0.07, 0.14);
     b.add('rbox', 0.032, 0.11, 0.045, 0, -0.035, 0.0, 'polymer', 'body', 0.15, 0, 0);
     b.add('box', 0.026, 0.16, 0.03, 0, -0.08, -0.055, 'polymer', 'mag', 0.05, 0, 0);
     b.tube(0.01, 0.06, 0, 0.045, -0.2, 'steel');
@@ -175,7 +191,9 @@ const BUILDERS = {
     b.add('rbox', 0.03, 0.035, 0.06, 0, 0.095, -0.08, 'gunmetal');
     b.add('box', 0.02, 0.022, 0.004, 0, 0.1, -0.11, 'lens');
     b.add('box', 0.004, 0.004, 0.002, 0, 0.1, -0.09, 'glowRed');
-    b.add('box', 0.05, 0.012, 0.06, 0, 0.078, -0.02, 'orange');
+    b.rail(0.1, 0.075, 0.0, 0.022);
+    b.stripes(0.025, 0.055, -0.12, 0.18);
+    b.add('box', 0.012, 0.012, 0.03, 0.03, 0.06, 0.02, 'gunmetal');
     const g = b.build();
     g.userData.muzzle = V(0, 0.04, -0.47);
     g.userData.sightY = 0.1;
@@ -203,7 +221,10 @@ const BUILDERS = {
     b.add('box', 0.006, 0.05, 0.08, 0.019, 0.12, -0.07, 'gunmetal');
     b.add('box', 0.034, 0.038, 0.002, 0, 0.12, -0.108, 'lens');
     b.add('box', 0.003, 0.003, 0.001, 0, 0.12, -0.105, 'glowRed');
-    b.add('box', 0.052, 0.014, 0.08, 0, 0.088, 0.06, 'orange');
+    b.rail(0.13, 0.0825, 0.055, 0.024);
+    b.stripes(0.025, 0.06, -0.14, 0.22);
+    b.add('box', 0.002, 0.03, 0.07, 0.026, 0.05, -0.05, 'steel'); // ejection port cover
+    b.add('box', 0.016, 0.012, 0.03, 0.032, 0.068, 0.04, 'gunmetal'); // charging handle
     const g = b.build();
     g.userData.muzzle = V(0, 0.05, -0.79);
     g.userData.sightY = 0.12;
@@ -333,7 +354,9 @@ const BUILDERS = {
     b.add('box', 0.03, 0.09, 0.04, 0, -0.04, -0.4, 'polymer');
     b.add('rbox', 0.036, 0.04, 0.07, 0, 0.125, -0.03, 'gunmetal');
     b.add('box', 0.004, 0.004, 0.002, 0, 0.13, -0.066, 'glowOrange');
-    b.add('box', 0.078, 0.02, 0.1, 0, 0.1, 0.05, 'orange');
+    b.add('box', 0.078, 0.012, 0.1, 0, 0.094, 0.05, 'gunmetal');
+    b.rail(0.09, 0.1, 0.05, 0.03);
+    b.stripes(0.039, 0.085, 0.05, 0.1);
     const g = b.build();
     g.userData.muzzle = V(0, 0.06, -0.97);
     g.userData.sightY = 0.13;

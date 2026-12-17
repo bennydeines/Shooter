@@ -1,29 +1,9 @@
-// Procedural armored operator model with 2-bone arm IK, locomotion animation and death fall.
+// Procedural armored operator model: curved armor shells, tapered limbs, merged into one skinned
+// mesh per material (5 draw calls per character), with 2-bone arm IK, locomotion and death fall.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { getTextureSet } from '../core/textures.js';
-
-const geoCache = new Map();
-function rbox(w, h, d, r = 0.03) {
-  const k = `rb${w.toFixed(3)}_${h.toFixed(3)}_${d.toFixed(3)}_${r}`;
-  if (!geoCache.has(k)) geoCache.set(k, new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2.2, h / 2.2, d / 2.2)));
-  return geoCache.get(k);
-}
-function caps(r, len) {
-  const k = `cp${r.toFixed(3)}_${len.toFixed(3)}`;
-  if (!geoCache.has(k)) geoCache.set(k, new THREE.CapsuleGeometry(r, len, 4, 10));
-  return geoCache.get(k);
-}
-function cyl(rt, rb, h, seg = 12) {
-  const k = `cy${rt}_${rb}_${h}_${seg}`;
-  if (!geoCache.has(k)) geoCache.set(k, new THREE.CylinderGeometry(rt, rb, h, seg));
-  return geoCache.get(k);
-}
-function sph(r, ws = 16, hs = 12) {
-  const k = `sp${r}_${ws}`;
-  if (!geoCache.has(k)) geoCache.set(k, new THREE.SphereGeometry(r, ws, hs));
-  return geoCache.get(k);
-}
 
 const matCache = new Map();
 export function skinMaterials(skin, teamColor = null) {
@@ -35,12 +15,12 @@ export function skinMaterials(skin, teamColor = null) {
   const m = {
     armor: new THREE.MeshStandardMaterial({
       color: skin.primary, map: armorT.map, normalMap: armorT.normalMap, roughnessMap: armorT.roughnessMap,
-      metalness: skin.metal, roughness: skin.rough * 2.0, envMapIntensity: 1.2,
+      metalness: skin.metal, roughness: skin.rough * 2.0, envMapIntensity: 1.2, side: THREE.DoubleSide,
     }),
     suit: new THREE.MeshStandardMaterial({ color: skin.secondary, map: fabT.map, normalMap: fabT.normalMap, roughness: 0.9, metalness: 0.05 }),
-    dark: new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.55, metalness: 0.6 }),
+    dark: new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.55, metalness: 0.6, side: THREE.DoubleSide }),
     accent: new THREE.MeshStandardMaterial({ color: 0x000000, emissive: accent, emissiveIntensity: 3.2, roughness: 0.3 }),
-    visor: new THREE.MeshStandardMaterial({ color: 0x050608, emissive: accent, emissiveIntensity: 1.6, metalness: 1, roughness: 0.08, envMapIntensity: 2 }),
+    visor: new THREE.MeshStandardMaterial({ color: 0x050608, emissive: accent, emissiveIntensity: 1.15, metalness: 1, roughness: 0.08, envMapIntensity: 2, side: THREE.DoubleSide }),
   };
   m.armor.normalScale.set(0.6, 0.6);
   if (skin.prism) {
@@ -77,6 +57,65 @@ const _q = new THREE.Quaternion();
 const _qi = new THREE.Quaternion();
 const DOWN = new THREE.Vector3(0, -1, 0);
 const _m = new THREE.Matrix4();
+const _pm = new THREE.Matrix4();
+const _e = new THREE.Euler();
+
+// ---------------------------------------------------------------------------------------------
+// Shape helpers (all return fresh indexed BufferGeometries; caller applies transforms)
+// ---------------------------------------------------------------------------------------------
+
+/** Tapered, slightly muscular limb hanging from y=0 down to y=-len. */
+function limb(rTop, rBot, len, seg = 14, bulge = 0.1) {
+  const pts = [];
+  const capT = rTop * 0.9;
+  const capB = rBot * 0.9;
+  const n = 10;
+  pts.push(new THREE.Vector2(0.0001, -len - capB * 0.4));
+  for (let i = 1; i <= 4; i++) {
+    const a = (i / 4) * (Math.PI / 2);
+    pts.push(new THREE.Vector2(Math.sin(a) * rBot, -len - Math.cos(a) * capB * 0.4));
+  }
+  for (let i = 1; i < n; i++) {
+    const t = i / n;
+    const r = THREE.MathUtils.lerp(rBot, rTop, t) * (1 + Math.sin(t * Math.PI) * bulge);
+    pts.push(new THREE.Vector2(r, -len + t * len));
+  }
+  for (let i = 0; i <= 4; i++) {
+    const a = (Math.PI / 2) * (1 - i / 4);
+    pts.push(new THREE.Vector2(Math.max(0.0001, Math.sin(a) * rTop), Math.cos(a) * capT * 0.4));
+  }
+  return new THREE.LatheGeometry(pts, seg);
+}
+
+/** Partial ellipsoid shell (armor plates, visors, pauldrons). */
+function shell(rx, ry, rz, phiStart, phiLen, thetaStart, thetaLen, ws = 20, hs = 10) {
+  const g = new THREE.SphereGeometry(1, ws, hs, phiStart, phiLen, thetaStart, thetaLen);
+  g.scale(rx, ry, rz);
+  return g;
+}
+
+function ell(rx, ry, rz, ws = 18, hs = 12) {
+  return shell(rx, ry, rz, 0, Math.PI * 2, 0, Math.PI, ws, hs);
+}
+
+/** Open cylinder segment (curved plate). theta measured from +Z; front of the body is -Z (theta=PI). */
+function arc(rTop, rBot, h, center, width, seg = 12) {
+  return new THREE.CylinderGeometry(rTop, rBot, h, seg, 1, true, center - width / 2, width);
+}
+
+function rb(w, h, d, r = 0.02, seg = 1) {
+  return new RoundedBoxGeometry(w, h, d, seg, Math.min(r, w / 2.2, h / 2.2, d / 2.2));
+}
+
+function cy(rt, rbt, h, seg = 12) {
+  return new THREE.CylinderGeometry(rt, rbt, h, seg);
+}
+
+function tor(R, r, seg = 24, rs = 6) {
+  return new THREE.TorusGeometry(R, r, rs, seg);
+}
+
+const FRONT = Math.PI;
 
 export class CharacterModel {
   constructor(charDef, skin, teamColor = null, scale = 1) {
@@ -91,112 +130,200 @@ export class CharacterModel {
     this.meshes = [];
     this.walkPhase = 0;
     this.deathT = -1;
+    this.bones = [];
+    this.parts = [];
     this._build(B);
+    this._finalize();
     this.weapon = null;
   }
 
-  _mesh(geo, mat, parent, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
-    const m = new THREE.Mesh(geo, this.mats[mat]);
-    m.position.set(x, y, z);
-    m.rotation.set(rx, ry, rz);
-    m.castShadow = true;
-    m.receiveShadow = true;
-    m.userData.matKey = mat;
-    parent.add(m);
-    this.meshes.push(m);
-    return m;
+  _bone(parent, x = 0, y = 0, z = 0) {
+    const b = new THREE.Bone();
+    b.position.set(x, y, z);
+    if (parent) parent.add(b);
+    this.bones.push(b);
+    return b;
+  }
+
+  /** Queue a rigid part attached to a bone (local transform). */
+  _p(geo, mat, bone, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
+    _e.set(rx, ry, rz, 'XYZ');
+    _q.setFromEuler(_e);
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), _q.clone(), new THREE.Vector3(sx, sy, sz));
+    this.parts.push({ geo, mat, bone, m });
+  }
+
+  _finalize() {
+    // bind pose world matrices relative to the root
+    this.root.updateMatrixWorld(true);
+    const rootInv = new THREE.Matrix4().copy(this.root.matrixWorld).invert();
+    const groups = new Map();
+    for (const p of this.parts) {
+      // RoundedBoxGeometry is non-indexed, everything else indexed: merge as non-indexed
+      let g = p.geo;
+      if (g.index) {
+        g = p.geo.toNonIndexed();
+        p.geo.dispose();
+      }
+      _pm.multiplyMatrices(rootInv, p.bone.matrixWorld).multiply(p.m);
+      g.applyMatrix4(_pm);
+      for (const key of Object.keys(g.attributes)) if (key !== 'position' && key !== 'normal' && key !== 'uv') g.deleteAttribute(key);
+      const n = g.attributes.position.count;
+      const bi = this.bones.indexOf(p.bone);
+      const si = new Uint16Array(n * 4);
+      const sw = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) {
+        si[i * 4] = bi;
+        sw[i * 4] = 1;
+      }
+      g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+      g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+      if (!groups.has(p.mat)) groups.set(p.mat, []);
+      groups.get(p.mat).push(g);
+    }
+    this.skeleton = new THREE.Skeleton(this.bones);
+    for (const [mat, geos] of groups) {
+      const merged = mergeGeometries(geos, false);
+      for (const g of geos) g.dispose();
+      const mesh = new THREE.SkinnedMesh(merged, this.mats[mat]);
+      mesh.castShadow = mat !== 'accent';
+      mesh.receiveShadow = true;
+      mesh.userData.matKey = mat;
+      mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.6);
+      this.root.add(mesh);
+      mesh.bind(this.skeleton); // bind matrix = root's bind-time world matrix
+      this.meshes.push(mesh);
+    }
+    this.parts = null;
   }
 
   _build(B) {
     const k = this.bulk;
     const pads = B.pads;
-    const body = new THREE.Group();
+    const P = this._p.bind(this);
+    const body = this._bone(null);
     this.root.add(body);
     this.body = body;
-    const hips = new THREE.Group();
-    hips.position.y = 0.95;
-    body.add(hips);
+    const hips = this._bone(body, 0, 0.95, 0);
     this.hips = hips;
-    this._mesh(rbox(0.34 * k, 0.18, 0.22 * k, 0.04), 'suit', hips, 0, 0, 0);
-    this._mesh(rbox(0.36 * k, 0.07, 0.24 * k, 0.02), 'dark', hips, 0, 0.06, 0);
-    this._mesh(rbox(0.12 * k, 0.12, 0.05, 0.02), 'armor', hips, 0, -0.02, -0.12 * k);
-    // belt pouches
-    this._mesh(rbox(0.08, 0.08, 0.06, 0.015), 'dark', hips, 0.17 * k, 0.0, -0.02);
-    this._mesh(rbox(0.08, 0.08, 0.06, 0.015), 'dark', hips, -0.17 * k, 0.0, 0.04);
 
-    // legs
+    // ---- pelvis & belt
+    P(ell(0.165 * k, 0.12, 0.12 * k), 'suit', hips, 0, -0.03, 0);
+    P(tor(0.16, 0.028, 28, 6), 'dark', hips, 0, 0.05, 0, Math.PI / 2, 0, 0, k, 0.78 * k, 1);
+    P(rb(0.11 * k, 0.07, 0.035, 0.012), 'armor', hips, 0, 0.05, -0.128 * k);
+    P(rb(0.05, 0.014, 0.01, 0.004), 'accent', hips, 0, 0.05, -0.148 * k);
+    P(rb(0.1 * k, 0.12, 0.035, 0.015), 'armor', hips, 0, -0.06, -0.11 * k, -0.12, 0, 0);
+    for (const s of [-1, 1]) {
+      P(rb(0.075, 0.085, 0.06, 0.015), 'dark', hips, s * 0.17 * k, 0.0, 0.035);
+      P(rb(0.1, 0.15, 0.025, 0.012), 'armor', hips, s * 0.155 * k, -0.07, -0.05 * k, 0.05, s * 0.5, s * 0.22);
+    }
+    P(rb(0.2 * k, 0.09, 0.05, 0.015), 'dark', hips, 0, 0.0, 0.12 * k);
+
+    // ---- legs
     this.legs = [];
     for (const side of [-1, 1]) {
-      const hip = new THREE.Group();
-      hip.position.set(side * 0.105 * k, -0.04, 0);
-      hips.add(hip);
-      this._mesh(caps(0.085 * k, 0.28), 'suit', hip, 0, -0.21, 0);
-      this._mesh(rbox(0.15 * k, 0.24, 0.07, 0.03), 'armor', hip, side * 0.01, -0.2, -0.07 * k, 0.05, 0, 0);
-      const knee = new THREE.Group();
-      knee.position.y = -0.43;
-      hip.add(knee);
-      this._mesh(sph(0.07 * k), 'dark', knee, 0, 0, -0.02);
-      this._mesh(rbox(0.09 * k, 0.07, 0.06, 0.02), 'armor', knee, 0, 0.0, -0.06, 0, 0, 0);
-      this._mesh(caps(0.075 * k, 0.26), 'suit', knee, 0, -0.2, 0);
-      this._mesh(rbox(0.13 * k, 0.28, 0.08, 0.03), 'armor', knee, 0, -0.2, -0.06 * k);
-      this._mesh(rbox(0.11 * k, 0.015, 0.012, 0.005), 'accent', knee, 0, -0.12, -0.105 * k);
-      const ankle = new THREE.Group();
-      ankle.position.y = -0.43;
-      knee.add(ankle);
-      this._mesh(rbox(0.13 * k, 0.1, 0.27, 0.035), 'dark', ankle, 0, -0.035, -0.05);
-      this._mesh(rbox(0.135 * k, 0.03, 0.2, 0.01), 'armor', ankle, 0, 0.02, -0.04);
+      const hip = this._bone(hips, side * 0.105 * k, -0.04, 0);
+      P(limb(0.088 * k, 0.064 * k, 0.42, 14, 0.12), 'suit', hip, 0, 0, 0);
+      P(arc(0.097 * k, 0.082 * k, 0.24, FRONT - side * 0.45, 2.0), 'armor', hip, 0, -0.17, 0);
+      P(rb(0.012, 0.16, 0.006, 0.003), 'accent', hip, side * 0.05 * k, -0.17, -0.083 * k, 0, side * -0.5, 0);
+      if (side > 0) {
+        P(rb(0.05, 0.16, 0.09, 0.015), 'dark', hip, 0.1 * k, -0.16, 0.01);
+        P(rb(0.03, 0.1, 0.06, 0.01), 'armor', hip, 0.125 * k, -0.16, 0.0);
+      } else {
+        P(rb(0.04, 0.1, 0.08, 0.012), 'dark', hip, -0.095 * k, -0.2, 0.0);
+      }
+      const knee = this._bone(hip, 0, -0.43, 0);
+      P(ell(0.06 * k, 0.06, 0.06 * k), 'dark', knee, 0, 0, 0);
+      P(shell(0.078 * k, 0.085, 0.062, Math.PI, Math.PI, 0.1, Math.PI * 0.85, 14, 8), 'armor', knee, 0, 0.0, -0.032);
+      P(rb(0.04, 0.012, 0.01, 0.004), 'accent', knee, 0, 0.0, -0.096);
+      P(limb(0.07 * k, 0.05 * k, 0.4, 14, 0.14), 'suit', knee, 0, 0, 0);
+      P(arc(0.077 * k, 0.061 * k, 0.3, FRONT, 2.1), 'armor', knee, 0, -0.21, 0);
+      P(rb(0.014, 0.2, 0.006, 0.003), 'accent', knee, 0, -0.2, -0.074 * k);
+      const ankle = this._bone(knee, 0, -0.43, 0);
+      P(cy(0.062, 0.068, 0.09, 12), 'dark', ankle, 0, 0.02, 0.0);
+      P(rb(0.12 * k, 0.1, 0.25, 0.04, 2), 'dark', ankle, 0, -0.035, -0.045);
+      P(rb(0.128 * k, 0.026, 0.268, 0.01), 'dark', ankle, 0, -0.082, -0.047);
+      P(rb(0.11 * k, 0.05, 0.11, 0.02), 'armor', ankle, 0, 0.008, -0.11, 0.35, 0, 0);
+      P(rb(0.1 * k, 0.008, 0.008, 0.003), 'accent', ankle, 0, -0.068, -0.178);
       this.legs.push({ hip, knee, ankle, side });
     }
 
-    // spine / torso
-    const spine = new THREE.Group();
-    spine.position.y = 0.08;
-    hips.add(spine);
+    // ---- torso
+    const spine = this._bone(hips, 0, 0.08, 0);
     this.spine = spine;
-    this._mesh(rbox(0.3 * k, 0.22, 0.2 * k, 0.05), 'suit', spine, 0, 0.1, 0);
-    this._mesh(rbox(0.46 * k, 0.36, 0.28 * k, 0.07), 'armor', spine, 0, 0.36, 0);
-    this._mesh(rbox(0.3 * k, 0.16, 0.06, 0.03), 'armor', spine, 0, 0.42, -0.15 * k);
-    this._mesh(rbox(0.22 * k, 0.025, 0.02, 0.008), 'accent', spine, 0, 0.3, -0.155 * k);
-    this._mesh(rbox(0.04, 0.12, 0.02, 0.008), 'accent', spine, 0.17 * k, 0.4, -0.13 * k);
+    const prof = [[0.0001, -0.02], [0.12, 0.0], [0.135, 0.08], [0.148, 0.16], [0.175, 0.26], [0.198, 0.36], [0.205, 0.44], [0.19, 0.5], [0.15, 0.555], [0.075, 0.595], [0.0001, 0.6]].map(([r, y]) => new THREE.Vector2(r, y));
+    P(new THREE.LatheGeometry(prof, 22), 'suit', spine, 0, 0, 0, 0, 0, 0, k, 1, 0.72 * k);
+    const heavy = k >= 1.1;
+    if (heavy) {
+      // heavy armor: curved breastplate, back shell, segmented abdomen
+      P(shell(0.23 * k, 0.33, 0.19 * k, Math.PI, Math.PI, Math.PI * 0.24, Math.PI * 0.33, 26, 10), 'armor', spine, 0, 0.36, -0.005);
+      P(shell(0.226 * k, 0.32, 0.172 * k, 0, Math.PI, Math.PI * 0.26, Math.PI * 0.36, 22, 8), 'armor', spine, 0, 0.36, 0.0);
+      P(rb(0.05 * k, 0.16, 0.03, 0.012), 'dark', spine, 0, 0.44, -0.182 * k);
+      P(cy(0.026, 0.026, 0.012, 6), 'accent', spine, 0, 0.47, -0.198 * k, Math.PI / 2, 0, 0);
+      for (const s of [-1, 1]) P(rb(0.1, 0.012, 0.008, 0.004), 'accent', spine, s * 0.1 * k, 0.335, -0.172 * k, 0, s * -0.42, s * 0.3);
+      for (let i = 0; i < 3; i++) {
+        P(arc(0.15 + i * 0.008, 0.146 + i * 0.008, 0.055, FRONT, 1.9, 12), i % 2 ? 'dark' : 'armor', spine, 0, 0.07 + i * 0.065, 0, 0, 0, 0, k, 1, 0.84 * k);
+      }
+    } else {
+      // plate carrier over the combat suit
+      const fz = 0.148 * k;
+      P(rb(0.31 * k, 0.27, 0.05, 0.022, 2), 'armor', spine, 0, 0.39, -fz, -0.04, 0, 0);
+      P(rb(0.3 * k, 0.28, 0.05, 0.022, 2), 'armor', spine, 0, 0.39, fz, 0.04, 0, 0);
+      P(rb(0.2 * k, 0.012, 0.008, 0.004), 'accent', spine, 0, 0.505, -fz - 0.028, -0.04, 0, 0);
+      for (const s of [-1, 1]) {
+        // cummerbund & shoulder straps
+        P(arc(0.205, 0.19, 0.17, s > 0 ? Math.PI / 2 : -Math.PI / 2, 1.5, 10), 'dark', spine, 0, 0.33, 0, 0, 0, 0, k, 1, 0.78 * k);
+        P(rb(0.07 * k, 0.03, 0.29 * k, 0.012), 'dark', spine, s * 0.105 * k, 0.548, 0, 0, 0, s * 0.18);
+      }
+      // magazine pouches
+      for (let i = -1; i <= 1; i++) {
+        P(rb(0.075 * k, 0.1, 0.045, 0.012), 'suit', spine, i * 0.088 * k, 0.315, -fz - 0.045, -0.04, 0, 0);
+        P(rb(0.08 * k, 0.03, 0.05, 0.01), 'dark', spine, i * 0.088 * k, 0.37, -fz - 0.046, -0.04, 0, 0);
+      }
+      // radio + patch
+      P(rb(0.05, 0.07, 0.035, 0.01), 'dark', spine, 0.095 * k, 0.455, -fz - 0.04);
+      P(rb(0.008, 0.05, 0.008, 0.003), 'accent', spine, 0.095 * k, 0.455, -fz - 0.058);
+      P(cy(0.02, 0.02, 0.01, 6), 'accent', spine, -0.09 * k, 0.46, -fz - 0.03, Math.PI / 2, 0, 0);
+      // lower torso band
+      P(new THREE.CylinderGeometry(0.15, 0.138, 0.1, 18, 1, true), 'dark', spine, 0, 0.17, 0, 0, 0, 0, k, 1, 0.76 * k);
+    }
     // collar
-    this._mesh(rbox(0.32 * k, 0.07, 0.24 * k, 0.03), 'dark', spine, 0, 0.55, 0.0);
-    // backpack variants
+    P(tor(0.1, 0.035, 22, 6), 'dark', spine, 0, 0.575, 0, Math.PI / 2, 0, 0, k, 0.85 * k, 1);
     this._buildPack(B.pack, spine, k);
 
-    // head
-    const neck = new THREE.Group();
-    neck.position.set(0, 0.58, 0.0);
-    spine.add(neck);
+    // ---- head
+    const neck = this._bone(spine, 0, 0.58, 0);
     this.neck = neck;
-    this._mesh(cyl(0.06, 0.07, 0.1), 'suit', neck, 0, 0.04, 0);
-    const head = new THREE.Group();
-    head.position.y = 0.16;
-    neck.add(head);
+    P(cy(0.052, 0.064, 0.12, 12), 'suit', neck, 0, 0.04, 0);
+    P(cy(0.056, 0.056, 0.03, 12), 'dark', neck, 0, 0.07, 0);
+    const head = this._bone(neck, 0, 0.16, 0);
     this.head = head;
     this._buildHelmet(B.helmet, head);
 
-    // arms
+    // ---- arms
     this.arms = [];
     for (const side of [-1, 1]) {
-      const sh = new THREE.Group();
-      sh.position.set(side * 0.27 * k, 0.47, 0);
-      spine.add(sh);
-      this._mesh(rbox(0.17 * k * pads, 0.13 * pads, 0.2 * pads, 0.05), 'armor', sh, side * 0.03, 0.04, 0, 0, 0, side * -0.25);
-      this._mesh(rbox(0.12 * k * pads, 0.012, 0.16 * pads, 0.005), 'accent', sh, side * 0.06 * pads, 0.105 * pads, 0, 0, 0, side * -0.25);
-      const upper = new THREE.Group();
-      sh.add(upper);
-      this._mesh(caps(0.065 * k, 0.18), 'suit', upper, 0, -0.14, 0);
-      this._mesh(rbox(0.1 * k, 0.12, 0.1, 0.025), 'armor', upper, 0, -0.12, 0);
-      const elbow = new THREE.Group();
-      elbow.position.y = -0.28;
-      upper.add(elbow);
-      this._mesh(sph(0.055 * k), 'dark', elbow, 0, 0, 0);
-      this._mesh(rbox(0.1 * k, 0.2, 0.1 * k, 0.035), 'armor', elbow, 0, -0.12, 0);
-      this._mesh(rbox(0.09 * k, 0.012, 0.012, 0.004), 'accent', elbow, 0, -0.06, -0.05 * k);
-      const hand = new THREE.Group();
-      hand.position.y = -0.26;
-      elbow.add(hand);
-      this._mesh(rbox(0.075, 0.09, 0.1, 0.025), 'dark', hand, 0, -0.03, -0.01);
+      const sh = this._bone(spine, side * 0.27 * k, 0.47, 0);
+      P(ell(0.07 * k, 0.07, 0.075), 'suit', sh, 0, -0.02, 0);
+      const upper = this._bone(sh, 0, 0, 0);
+      P(limb(0.066 * k, 0.056 * k, 0.27, 12, 0.14), 'suit', upper, 0, -0.01, 0);
+      // pauldron: cap + two lames, follows the upper arm
+      const out = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+      const lr = (0.075 + 0.025 * pads) * k;
+      P(shell(0.1 * k * pads + 0.02, 0.075 * pads, 0.105 * pads + 0.02, 0, Math.PI * 2, 0, Math.PI * 0.5, 16, 6), 'armor', sh, side * 0.03, 0.03, 0, 0, 0, side * -0.32);
+      P(rb(0.01, 0.01, 0.11 * pads + 0.03, 0.004), 'accent', sh, side * (0.06 * pads + 0.03), 0.06 + 0.02 * pads, 0, 0, 0, side * -0.55);
+      P(arc(lr, lr + 0.004, 0.055, out, 2.5, 12), 'armor', upper, side * 0.018, -0.02, 0, 0, 0, side * -0.12);
+      P(arc(lr - 0.006, lr - 0.002, 0.05, out, 2.3, 12), 'dark', upper, side * 0.01, -0.068, 0, 0, 0, side * -0.06);
+      P(arc(0.074 * k, 0.067 * k, 0.12, side > 0 ? Math.PI / 2 : -Math.PI / 2, 2.4, 10), 'armor', upper, 0, -0.12, 0);
+      const elbow = this._bone(upper, 0, -0.28, 0);
+      P(ell(0.054 * k, 0.054, 0.054 * k), 'dark', elbow, 0, 0, 0);
+      P(limb(0.058 * k, 0.044 * k, 0.24, 12, 0.18), 'suit', elbow, 0, 0, 0);
+      P(limb(0.066 * k, 0.054 * k, 0.15, 12, 0.08), 'armor', elbow, 0, -0.05, 0);
+      P(rb(0.01, 0.1, 0.006, 0.003), 'accent', elbow, side * 0.063 * k, -0.12, 0, 0, 0, 0);
+      const hand = this._bone(elbow, 0, -0.26, 0);
+      P(rb(0.07, 0.085, 0.095, 0.026, 2), 'dark', hand, 0, -0.03, -0.008);
+      P(rb(0.066, 0.045, 0.05, 0.016), 'dark', hand, 0, -0.075, -0.03, 0.45, 0, 0);
+      P(rb(0.058, 0.02, 0.06, 0.008), 'armor', hand, side * 0.005, -0.02, -0.045);
       this.arms.push({ sh, upper, elbow, hand, side, a: 0.28, b: 0.27 });
     }
 
@@ -212,108 +339,138 @@ export class CharacterModel {
   }
 
   _buildPack(type, spine, k) {
-    const z = 0.17 * k;
+    const P = this._p.bind(this);
+    const z = 0.15 * k;
     switch (type) {
       case 'heavy':
-        this._mesh(rbox(0.42 * k, 0.46, 0.2, 0.05), 'armor', spine, 0, 0.36, z + 0.04);
-        this._mesh(cyl(0.04, 0.05, 0.3), 'dark', spine, -0.15 * k, 0.62, z + 0.08);
-        this._mesh(cyl(0.04, 0.05, 0.3), 'dark', spine, 0.15 * k, 0.62, z + 0.08);
-        this._mesh(rbox(0.3 * k, 0.03, 0.02, 0.01), 'accent', spine, 0, 0.3, z + 0.15);
+        P(rb(0.42 * k, 0.46, 0.2, 0.06, 2), 'armor', spine, 0, 0.36, z + 0.06);
+        P(cy(0.045, 0.055, 0.34, 12), 'dark', spine, -0.15 * k, 0.62, z + 0.1);
+        P(cy(0.045, 0.055, 0.34, 12), 'dark', spine, 0.15 * k, 0.62, z + 0.1);
+        P(cy(0.05, 0.05, 0.02, 12), 'accent', spine, -0.15 * k, 0.8, z + 0.1);
+        P(cy(0.05, 0.05, 0.02, 12), 'accent', spine, 0.15 * k, 0.8, z + 0.1);
+        P(rb(0.32 * k, 0.025, 0.02, 0.008), 'accent', spine, 0, 0.26, z + 0.165);
+        P(rb(0.3 * k, 0.12, 0.05, 0.02), 'dark', spine, 0, 0.45, z + 0.17);
         break;
       case 'slim':
-        this._mesh(rbox(0.26 * k, 0.32, 0.08, 0.03), 'dark', spine, 0, 0.38, z - 0.02);
-        this._mesh(rbox(0.02, 0.28, 0.02, 0.008), 'accent', spine, 0, 0.38, z + 0.025);
+        P(rb(0.24 * k, 0.32, 0.08, 0.035, 2), 'dark', spine, 0, 0.38, z + 0.0);
+        P(rb(0.02, 0.28, 0.02, 0.008), 'accent', spine, 0, 0.38, z + 0.045);
+        P(cy(0.012, 0.012, 0.62, 6), 'dark', spine, 0.07, 0.42, z + 0.07, 0, 0, 0.55);
+        P(rb(0.03, 0.16, 0.03, 0.01), 'dark', spine, -0.1, 0.69, z + 0.07, 0, 0, 0.55);
         break;
       case 'medic':
-        this._mesh(rbox(0.34 * k, 0.36, 0.16, 0.04), 'armor', spine, 0, 0.36, z + 0.02);
-        this._mesh(rbox(0.16, 0.05, 0.02, 0.01), 'accent', spine, 0, 0.38, z + 0.1);
-        this._mesh(rbox(0.05, 0.16, 0.02, 0.01), 'accent', spine, 0, 0.38, z + 0.1);
+        P(rb(0.34 * k, 0.36, 0.16, 0.05, 2), 'armor', spine, 0, 0.36, z + 0.04);
+        P(rb(0.16, 0.05, 0.02, 0.01), 'accent', spine, 0, 0.38, z + 0.125);
+        P(rb(0.05, 0.16, 0.02, 0.01), 'accent', spine, 0, 0.38, z + 0.125);
+        for (const s of [-1, 1]) P(cy(0.035, 0.035, 0.22, 10), 'dark', spine, s * 0.19 * k, 0.33, z + 0.03);
         break;
       case 'tool':
-        this._mesh(rbox(0.36 * k, 0.3, 0.18, 0.03), 'dark', spine, 0, 0.34, z + 0.03);
-        this._mesh(cyl(0.012, 0.012, 0.5, 6), 'dark', spine, 0.14 * k, 0.7, z + 0.05);
-        this._mesh(sph(0.03), 'accent', spine, 0.14 * k, 0.96, z + 0.05);
-        this._mesh(rbox(0.12, 0.08, 0.1, 0.02), 'armor', spine, -0.12 * k, 0.55, z + 0.06);
+        P(rb(0.36 * k, 0.3, 0.18, 0.04, 2), 'dark', spine, 0, 0.34, z + 0.05);
+        P(cy(0.012, 0.012, 0.5, 6), 'dark', spine, 0.14 * k, 0.7, z + 0.07);
+        P(ell(0.03, 0.03, 0.03), 'accent', spine, 0.14 * k, 0.96, z + 0.07);
+        P(rb(0.12, 0.08, 0.1, 0.02), 'armor', spine, -0.12 * k, 0.55, z + 0.08);
+        P(tor(0.05, 0.012, 16, 6), 'armor', spine, 0.02, 0.3, z + 0.15);
         break;
       case 'bombs':
-        this._mesh(rbox(0.36 * k, 0.32, 0.12, 0.03), 'dark', spine, 0, 0.36, z);
-        for (let i = 0; i < 3; i++) this._mesh(cyl(0.045, 0.045, 0.3), 'armor', spine, (-0.1 + i * 0.1) * k, 0.38, z + 0.1);
-        for (let i = 0; i < 3; i++) this._mesh(rbox(0.07, 0.012, 0.012, 0.004), 'accent', spine, (-0.1 + i * 0.1) * k, 0.45, z + 0.15);
+        P(rb(0.36 * k, 0.32, 0.12, 0.035, 2), 'dark', spine, 0, 0.36, z + 0.02);
+        for (let i = 0; i < 3; i++) {
+          P(cy(0.045, 0.045, 0.3, 12), 'armor', spine, (-0.1 + i * 0.1) * k, 0.38, z + 0.12);
+          P(cy(0.047, 0.047, 0.02, 12), 'accent', spine, (-0.1 + i * 0.1) * k, 0.47, z + 0.12);
+        }
         break;
       case 'antenna':
-        this._mesh(rbox(0.3 * k, 0.34, 0.14, 0.03), 'dark', spine, 0, 0.36, z + 0.01);
-        this._mesh(cyl(0.008, 0.012, 0.8, 6), 'dark', spine, -0.12 * k, 0.86, z + 0.05);
-        this._mesh(sph(0.02), 'accent', spine, -0.12 * k, 1.26, z + 0.05);
+        P(rb(0.3 * k, 0.34, 0.14, 0.035, 2), 'dark', spine, 0, 0.36, z + 0.03);
+        P(cy(0.008, 0.012, 0.8, 6), 'dark', spine, -0.12 * k, 0.86, z + 0.07);
+        P(ell(0.02, 0.02, 0.02), 'accent', spine, -0.12 * k, 1.26, z + 0.07);
+        P(rb(0.1, 0.14, 0.04, 0.012), 'armor', spine, 0.08 * k, 0.4, z + 0.11);
+        P(cy(0.02, 0.02, 0.12, 8), 'accent', spine, 0.08 * k, 0.4, z + 0.135, Math.PI / 2, 0, 0);
         break;
       case 'coil':
-        this._mesh(rbox(0.32 * k, 0.34, 0.14, 0.04), 'armor', spine, 0, 0.36, z + 0.02);
-        for (let i = 0; i < 3; i++) this._mesh(cyl(0.06 - i * 0.012, 0.06 - i * 0.012, 0.03), 'accent', spine, 0, 0.5 + i * 0.07, z + 0.12);
-        this._mesh(cyl(0.02, 0.02, 0.25), 'dark', spine, 0, 0.56, z + 0.12);
+        P(rb(0.32 * k, 0.34, 0.14, 0.045, 2), 'armor', spine, 0, 0.36, z + 0.04);
+        for (let i = 0; i < 4; i++) P(tor(0.065 - i * 0.01, 0.012, 18, 6), 'accent', spine, 0, 0.42 + i * 0.06, z + 0.14, Math.PI / 2, 0, 0);
+        P(cy(0.022, 0.022, 0.3, 8), 'dark', spine, 0, 0.52, z + 0.14);
         break;
       default:
-        this._mesh(rbox(0.34 * k, 0.36, 0.15, 0.04), 'dark', spine, 0, 0.36, z + 0.01);
-        this._mesh(rbox(0.25 * k, 0.1, 0.05, 0.02), 'armor', spine, 0, 0.44, z + 0.09);
-        this._mesh(rbox(0.18 * k, 0.015, 0.012, 0.005), 'accent', spine, 0, 0.3, z + 0.085);
+        P(rb(0.34 * k, 0.36, 0.15, 0.045, 2), 'dark', spine, 0, 0.36, z + 0.03);
+        P(rb(0.25 * k, 0.1, 0.05, 0.02), 'armor', spine, 0, 0.44, z + 0.12);
+        P(rb(0.18 * k, 0.015, 0.012, 0.005), 'accent', spine, 0, 0.3, z + 0.11);
+        P(cy(0.035, 0.035, 0.2, 10), 'dark', spine, 0.16 * k, 0.3, z + 0.06);
     }
   }
 
   _buildHelmet(type, head) {
+    const P = this._p.bind(this);
+    // visor band: front arc of an ellipsoid; c = vertical center (theta), h = band height (theta)
+    const visor = (rx, ry, rz, width, c, h, y = 0, z = 0) => P(shell(rx, ry, rz, Math.PI * 1.5 - width / 2, width, c - h / 2, h, 22, 6), 'visor', head, 0, y, z);
     switch (type) {
       case 'heavy':
-        this._mesh(rbox(0.3, 0.3, 0.32, 0.07), 'armor', head, 0, 0.0, 0);
-        this._mesh(rbox(0.24, 0.035, 0.04, 0.012), 'visor', head, 0, 0.02, -0.16);
-        this._mesh(rbox(0.06, 0.2, 0.2, 0.02), 'armor', head, -0.16, -0.02, 0.0);
-        this._mesh(rbox(0.06, 0.2, 0.2, 0.02), 'armor', head, 0.16, -0.02, 0.0);
-        this._mesh(rbox(0.14, 0.08, 0.06, 0.02), 'dark', head, 0, -0.1, -0.15);
+        P(ell(0.155, 0.16, 0.168, 20, 14), 'armor', head, 0, 0.0, 0.005);
+        P(shell(0.162, 0.13, 0.172, Math.PI * 0.95, Math.PI * 1.1, Math.PI * 0.55, Math.PI * 0.32, 18, 6), 'dark', head, 0, -0.02, 0);
+        visor(0.163, 0.165, 0.176, 1.6, Math.PI * 0.47, 0.22);
+        for (const s of [-1, 1]) {
+          P(rb(0.05, 0.17, 0.17, 0.025), 'armor', head, s * 0.155, -0.03, 0.01);
+          P(rb(0.008, 0.08, 0.012, 0.004), 'accent', head, s * 0.182, -0.03, -0.04);
+        }
+        P(rb(0.14, 0.05, 0.25, 0.02), 'armor', head, 0, 0.15, 0.01);
         break;
       case 'sleek':
-        this._mesh(sph(0.135, 20, 16), 'armor', head, 0, 0.0, 0);
-        this._mesh(rbox(0.2, 0.06, 0.08, 0.025), 'visor', head, 0, 0.01, -0.1);
-        this._mesh(rbox(0.03, 0.18, 0.22, 0.012), 'dark', head, 0, 0.06, 0.02);
-        this._mesh(rbox(0.012, 0.1, 0.02, 0.005), 'accent', head, 0.11, 0.0, -0.06);
+        P(ell(0.135, 0.148, 0.155, 22, 16), 'armor', head, 0, 0.0, 0.005);
+        visor(0.142, 0.155, 0.162, 2.2, Math.PI * 0.5, 0.42);
+        P(rb(0.02, 0.07, 0.24, 0.01), 'dark', head, 0, 0.13, 0.02);
+        P(rb(0.008, 0.02, 0.2, 0.004), 'accent', head, 0, 0.165, 0.02);
+        for (const s of [-1, 1]) P(rb(0.01, 0.06, 0.012, 0.004), 'accent', head, s * 0.13, -0.02, -0.08);
         break;
       case 'medic':
-        this._mesh(rbox(0.26, 0.27, 0.28, 0.09), 'armor', head, 0, 0.0, 0);
-        this._mesh(rbox(0.22, 0.09, 0.06, 0.03), 'visor', head, 0, 0.0, -0.13);
-        this._mesh(rbox(0.05, 0.015, 0.012, 0.005), 'accent', head, 0.135, 0.04, 0.0, 0, Math.PI / 2, 0);
-        this._mesh(rbox(0.015, 0.05, 0.012, 0.005), 'accent', head, 0.135, 0.04, 0.0, 0, Math.PI / 2, 0);
-        this._mesh(rbox(0.05, 0.015, 0.012, 0.005), 'accent', head, -0.135, 0.04, 0.0, 0, Math.PI / 2, 0);
-        this._mesh(rbox(0.015, 0.05, 0.012, 0.005), 'accent', head, -0.135, 0.04, 0.0, 0, Math.PI / 2, 0);
+        P(ell(0.14, 0.152, 0.155, 20, 14), 'armor', head, 0, 0.005, 0.005);
+        visor(0.147, 0.158, 0.163, 2.0, Math.PI * 0.53, 0.5);
+        for (const s of [-1, 1]) {
+          P(cy(0.045, 0.045, 0.03, 14), 'dark', head, s * 0.14, -0.01, 0.0, 0, 0, Math.PI / 2);
+          P(rb(0.006, 0.04, 0.012, 0.003), 'accent', head, s * 0.158, -0.01, 0.0);
+          P(rb(0.006, 0.012, 0.04, 0.003), 'accent', head, s * 0.158, -0.01, 0.0);
+        }
         break;
       case 'goggles':
-        this._mesh(sph(0.13), 'suit', head, 0, -0.01, 0);
-        this._mesh(rbox(0.28, 0.1, 0.3, 0.04), 'armor', head, 0, 0.08, 0.01);
-        this._mesh(cyl(0.04, 0.04, 0.05), 'visor', head, -0.055, 0.02, -0.12, Math.PI / 2, 0, 0);
-        this._mesh(cyl(0.04, 0.04, 0.05), 'visor', head, 0.055, 0.02, -0.12, Math.PI / 2, 0, 0);
-        this._mesh(rbox(0.26, 0.025, 0.2, 0.01), 'dark', head, 0, 0.02, 0.0);
+        P(ell(0.13, 0.14, 0.145, 18, 14), 'suit', head, 0, -0.01, 0);
+        P(shell(0.145, 0.15, 0.158, 0, Math.PI * 2, 0, Math.PI * 0.42, 20, 8), 'armor', head, 0, 0.005, 0.005);
+        P(rb(0.27, 0.035, 0.03, 0.012), 'dark', head, 0, 0.02, -0.11);
+        for (const s of [-1, 1]) {
+          P(cy(0.042, 0.046, 0.05, 16), 'dark', head, s * 0.055, 0.02, -0.13, Math.PI / 2, 0, 0);
+          P(cy(0.036, 0.036, 0.01, 16), 'visor', head, s * 0.055, 0.02, -0.158, Math.PI / 2, 0, 0);
+        }
+        P(shell(0.12, 0.1, 0.13, Math.PI * 1.15, Math.PI * 0.7, Math.PI * 0.58, Math.PI * 0.3, 14, 6), 'dark', head, 0, -0.02, -0.01);
         break;
       case 'gasmask':
-        this._mesh(rbox(0.27, 0.28, 0.29, 0.08), 'armor', head, 0, 0.02, 0);
-        this._mesh(rbox(0.2, 0.06, 0.05, 0.02), 'visor', head, 0, 0.04, -0.14);
-        this._mesh(rbox(0.14, 0.1, 0.1, 0.03), 'dark', head, 0, -0.08, -0.15);
-        this._mesh(cyl(0.035, 0.04, 0.07), 'dark', head, -0.09, -0.1, -0.17, Math.PI / 2.5, 0, 0.4);
-        this._mesh(cyl(0.035, 0.04, 0.07), 'dark', head, 0.09, -0.1, -0.17, Math.PI / 2.5, 0, -0.4);
-        this._mesh(cyl(0.036, 0.036, 0.012), 'accent', head, -0.1, -0.11, -0.2, Math.PI / 2.5, 0, 0.4);
-        this._mesh(cyl(0.036, 0.036, 0.012), 'accent', head, 0.1, -0.11, -0.2, Math.PI / 2.5, 0, -0.4);
+        P(ell(0.138, 0.148, 0.152, 20, 14), 'armor', head, 0, 0.01, 0.005);
+        visor(0.145, 0.155, 0.16, 1.5, Math.PI * 0.43, 0.22, 0.01);
+        P(shell(0.13, 0.12, 0.15, Math.PI * 1.1, Math.PI * 0.8, Math.PI * 0.55, Math.PI * 0.35, 16, 6), 'dark', head, 0, -0.03, -0.01);
+        for (const s of [-1, 1]) {
+          P(cy(0.035, 0.042, 0.08, 14), 'dark', head, s * 0.085, -0.1, -0.15, Math.PI / 2.4, 0, s * -0.45);
+          P(cy(0.037, 0.037, 0.014, 14), 'accent', head, s * 0.1, -0.115, -0.185, Math.PI / 2.4, 0, s * -0.45);
+        }
+        P(cy(0.03, 0.03, 0.05, 10), 'dark', head, 0, -0.11, -0.15, Math.PI / 2, 0, 0);
         break;
       case 'hood':
-        this._mesh(sph(0.13), 'dark', head, 0, 0, 0);
-        this._mesh(cyl(0.05, 0.19, 0.34, 12), 'suit', head, 0, 0.02, 0.03, -0.25, 0, 0);
-        this._mesh(rbox(0.2, 0.05, 0.05, 0.02), 'visor', head, 0, 0.0, -0.12);
-        this._mesh(cyl(0.025, 0.025, 0.06), 'accent', head, 0.07, 0.0, -0.15, Math.PI / 2, 0, 0);
+        P(ell(0.128, 0.138, 0.142, 18, 12), 'dark', head, 0, 0, 0);
+        P(shell(0.17, 0.2, 0.18, 0, Math.PI * 2, 0, Math.PI * 0.62, 20, 10), 'suit', head, 0, 0.02, 0.025, -0.15, 0, 0);
+        P(shell(0.14, 0.13, 0.15, Math.PI * 1.1, Math.PI * 0.8, Math.PI * 0.52, Math.PI * 0.38, 14, 6), 'armor', head, 0, -0.02, -0.005);
+        P(rb(0.13, 0.012, 0.01, 0.004), 'visor', head, 0, 0.01, -0.142);
+        P(cy(0.022, 0.026, 0.06, 10), 'accent', head, 0.075, 0.01, -0.14, Math.PI / 2, 0, 0);
         break;
       case 'crest':
-        this._mesh(rbox(0.27, 0.27, 0.29, 0.09), 'armor', head, 0, 0, 0);
-        this._mesh(rbox(0.23, 0.07, 0.05, 0.025), 'visor', head, 0, 0.01, -0.135);
-        this._mesh(rbox(0.03, 0.1, 0.3, 0.012), 'accent', head, 0, 0.15, 0.02);
-        this._mesh(rbox(0.05, 0.06, 0.26, 0.02), 'dark', head, 0, 0.12, 0.02);
+        P(ell(0.14, 0.15, 0.158, 20, 14), 'armor', head, 0, 0, 0.005);
+        visor(0.148, 0.157, 0.166, 1.9, Math.PI * 0.5, 0.26);
+        P(shell(0.145, 0.12, 0.16, Math.PI * 1.1, Math.PI * 0.8, Math.PI * 0.6, Math.PI * 0.3, 16, 6), 'dark', head, 0, -0.02, -0.005);
+        P(rb(0.03, 0.12, 0.3, 0.012), 'dark', head, 0, 0.13, 0.02);
+        P(rb(0.012, 0.13, 0.28, 0.005), 'accent', head, 0, 0.16, 0.02);
         break;
       default: // visor
-        this._mesh(rbox(0.26, 0.27, 0.29, 0.1), 'armor', head, 0, 0, 0);
-        this._mesh(rbox(0.235, 0.08, 0.05, 0.03), 'visor', head, 0, 0.0, -0.13);
-        this._mesh(rbox(0.06, 0.06, 0.1, 0.02), 'dark', head, 0.14, -0.02, 0.0);
-        this._mesh(cyl(0.008, 0.008, 0.18, 6), 'dark', head, 0.15, 0.12, 0.04);
-        this._mesh(sph(0.012), 'accent', head, 0.15, 0.21, 0.04);
+        P(ell(0.138, 0.15, 0.158, 22, 16), 'armor', head, 0, 0, 0.005);
+        visor(0.146, 0.157, 0.166, 2.1, Math.PI * 0.5, 0.42);
+        P(shell(0.15, 0.16, 0.168, Math.PI * 1.5 - 1.15, 2.3, Math.PI * 0.4, 0.1, 22, 2), 'dark', head, 0, 0, 0);
+        P(shell(0.143, 0.12, 0.162, Math.PI * 1.15, Math.PI * 0.7, Math.PI * 0.62, Math.PI * 0.28, 16, 6), 'dark', head, 0, -0.02, -0.005);
+        P(cy(0.045, 0.045, 0.04, 14), 'dark', head, 0.14, -0.01, 0.01, 0, 0, Math.PI / 2);
+        P(cy(0.046, 0.046, 0.008, 14), 'accent', head, 0.162, -0.01, 0.01, 0, 0, Math.PI / 2);
+        P(cy(0.006, 0.008, 0.2, 6), 'dark', head, 0.15, 0.12, 0.05);
+        P(ell(0.01, 0.01, 0.01), 'accent', head, 0.15, 0.22, 0.05);
     }
   }
 

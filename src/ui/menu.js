@@ -406,6 +406,16 @@ export class Menu {
   updateLobby(dt) {
     const inp = this.app.input;
     const L = this.lobby;
+    // tell the showroom where the player cards are, so each operator stands right above its card
+    if (this.slotEls) {
+      const W = window.innerWidth;
+      const H = window.innerHeight;
+      this.app.showroom.anchors = this.slotEls.map((e, i) => {
+        const c = e.firstElementChild || e;
+        const r = c.getBoundingClientRect();
+        return { x: ((r.left + r.right) / 2 / W) * 2 - 1, top: 1 - (r.top / H) * 2, joined: !!L.slots[i] };
+      });
+    }
     const devs = ['kbm', ...inp.connectedPads().map((i) => 'pad' + i)];
     for (const dev of devs) {
       const m = inp.deviceMenu(dev, dt);
