@@ -653,7 +653,7 @@ export class Game {
       if (a !== actor && this.isEnemy(actor, a)) continue;
       if (a.pos.distanceTo(actor.pos) > radius) continue;
       a.hp = Math.min(a.maxHp, a.hp + amount);
-      if (a.localIndex >= 0) this.locals[a.localIndex].flash('heal');
+      if (a.localIndex >= 0) this.locals[a.localIndex].screenFlash('heal');
     }
     this.effects.healBurst(actor.pos, radius);
     this.audio.play('heal', actor.pos, { vol: 1 });

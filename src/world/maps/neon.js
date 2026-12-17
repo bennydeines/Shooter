@@ -168,6 +168,9 @@ export default {
     b.box(0, 0.38, 0, 0.2, 0.04, 22.1, neon(CYAN, 3), { collide: false, castShadow: false });
     b.box(0, 0.4, 0, 5, 1.2, 5, 'metalDark');
     b.box(0, 1.6, 0, 5.2, 0.08, 5.2, neon(CYAN, 4), { collide: false, castShadow: false });
+    // short steps up to the monument top (north and south)
+    b.stairs(0, 0.4, 3.4, 2.2, 1.2, 1.8, 'z-', 'metal');
+    b.stairs(0, 0.4, -3.4, 2.2, 1.2, 1.8, 'z+', 'metal');
     b.cyl(0, 1.6, 0, 0.9, 7, 'metal', { segments: 8 });
     b.cyl(0, 8.6, 0, 1.3, 0.4, 'metalDark', { segments: 8, collide: false });
     const ringMat = neon(CYAN, 5);

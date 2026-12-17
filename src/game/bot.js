@@ -76,6 +76,8 @@ export class BotBrain {
     let best = null;
     let bestScore = Infinity;
     const hunt = a.isEnemyAI;
+    // co-op squad bots watch each other's backs: wider awareness
+    const fovCos = g.mode.coop && !hunt ? Math.min(this.d.fovCos, -0.3) : this.d.fovCos;
     for (const e of g.actors) {
       if (e === a || !e.alive || !g.isEnemy(a, e)) continue;
       const dx = e.pos.x - a.pos.x;
@@ -87,7 +89,7 @@ export class BotBrain {
       const dot = (dx * fwd.x + dz * fwd.z) / (Math.hypot(dx, dz) || 1);
       const attacked = a.lastAttacker === e && a.time - a.lastDamageT < 2.5;
       const heard = d < 9 || (e.fireFlash > 0 && d < 35);
-      if (dot < this.d.fovCos && !attacked && !heard && e !== this.target) continue;
+      if (dot < fovCos && !attacked && !heard && e !== this.target) continue;
       // LOS to chest or head
       const ch = e.eye(new THREE.Vector3());
       const ok = g.world.lineOfSight(eye.x, eye.y, eye.z, ch.x, ch.y, ch.z) || g.world.lineOfSight(eye.x, eye.y, eye.z, ch.x, ch.y - 0.6, ch.z);
@@ -146,11 +148,12 @@ export class BotBrain {
       }
       if (best) return this.setGoal(best.pos, 'hunt');
     }
-    // investigate last known
-    if (this.lastSeen && this.time - this.lastSeenT < 5 && Math.random() < 0.7) return this.setGoal(this.lastSeen, 'investigate');
+    // investigate last known (less often in objective modes)
+    const objMode = !!g.mode.botHold;
+    if (this.lastSeen && this.time - this.lastSeenT < 5 && Math.random() < (objMode ? 0.3 : 0.7)) return this.setGoal(this.lastSeen, 'investigate');
     // objective
     const og = g.mode.botGoal ? g.mode.botGoal(a) : null;
-    if (og && Math.random() < 0.8) return this.setGoal(og, 'objective');
+    if (og && Math.random() < (objMode ? 0.9 : 0.8) && this.setGoal(og, 'objective')) return true;
     // power weapons
     if (Math.random() < 0.25) {
       const pw = this.nearestPickup((p) => p.type === 'weapon' && p.active && !a.weapons.some((x) => x.id === p.weapon), 60);
@@ -163,7 +166,8 @@ export class BotBrain {
     // roam: prefer areas toward enemies sometimes
     const nav = g.nav;
     const n = nav.randomNode();
-    if (n >= 0) return this.setGoal(new THREE.Vector3(nav.x[n], nav.y[n], nav.z[n]), 'roam');
+    if (n >= 0 && this.setGoal(new THREE.Vector3(nav.x[n], nav.y[n], nav.z[n]), 'roam')) return true;
+    this.goalCd = 0.6; // nothing reachable right now: don't search again every frame
     return false;
   }
 
@@ -185,7 +189,7 @@ export class BotBrain {
     const nav = this.game.nav;
     const a = this.a;
     const s = nav.nearest(a.pos.x, a.pos.y, a.pos.z);
-    const e = nav.nearest(pos.x, pos.y, pos.z, 5);
+    const e = nav.nearest(pos.x, pos.y, pos.z, 5, true);
     if (s < 0 || e < 0) return false;
     const p = nav.findPath(s, e, 9000);
     if (!p) {
@@ -219,15 +223,25 @@ export class BotBrain {
 
     // --- path / goal management
     this.repathT -= dt;
-    const needGoal = !this.path || this.pathIdx >= this.path.length || this.repathT <= 0;
-    if (needGoal && !(t && this.visible && !a.isEnemyAI && this.goalKind !== 'objective')) this.chooseGoal();
-    if (t && this.visible && (this.repathT <= 0 || !this.path) && !a.isEnemyAI) {
+    this.goalCd = (this.goalCd || 0) - dt;
+    const needGoal = (!this.path || this.pathIdx >= this.path.length || this.repathT <= 0) && this.goalCd <= 0;
+    // standing on an objective that still needs taking: stay inside the zone and fight from there
+    const hold = g.mode.botHold && !a.isEnemyAI ? g.mode.botHold(a) : null;
+    if (hold) {
+      if (needGoal) {
+        const r = hold.radius * 0.55;
+        _v.set(hold.x + (Math.random() - 0.5) * 2 * r, hold.y, hold.z + (Math.random() - 0.5) * 2 * r);
+        if (!this.setGoal(_v, 'objective')) this.goalCd = 0.5;
+      }
+    } else if (needGoal && !(t && this.visible && !a.isEnemyAI && this.goalKind !== 'objective')) this.chooseGoal();
+    if (!hold && t && this.visible && (this.repathT <= 0 || !this.path) && !a.isEnemyAI) {
       // reposition toward/around target
       const w = a.weapon;
       const pref = this.preferredRange(w);
       const d = t.pos.distanceTo(a.pos);
-      if (d > pref * 1.4) this.setGoal(t.pos, 'chase');
-      else this.repathT = 1 + Math.random();
+      if (d > pref * 1.4) {
+        if (!this.setGoal(t.pos, 'chase')) this.repathT = 0.8;
+      } else this.repathT = 1 + Math.random();
     }
 
     // --- movement direction from path
@@ -269,6 +283,15 @@ export class BotBrain {
       const dist = Math.hypot(dx, dy, dz);
       // aim error decays while tracking
       this.aimErr.multiplyScalar(Math.max(0, 1 - dt * (0.6 + this.d.aimSpeed * 0.12)));
+      // ...but never settles into perfect tracking: small drift, larger against moving targets
+      this.wobbleT = (this.wobbleT || 0) - dt;
+      if (this.wobbleT <= 0) {
+        this.wobbleT = 0.3 + Math.random() * 0.45;
+        const mv = Math.min(1, Math.hypot(t.vel.x, t.vel.z) / 5);
+        const e = this.d.aimErr * (0.35 + 0.5 * mv) * (a.isEnemyAI ? 1.4 : 1);
+        this.aimErr.x += (Math.random() - 0.5) * e;
+        this.aimErr.y += (Math.random() - 0.5) * e * 0.6;
+      }
       const wantYaw = Math.atan2(-dx, -dz) + this.aimErr.x;
       const wantPitch = Math.atan2(dy, Math.hypot(dx, dz)) + this.aimErr.y;
       const turn = this.d.aimSpeed * dt * (this.visible ? 1 : 0.5);

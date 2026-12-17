@@ -362,11 +362,18 @@ export class MapBuilder {
   }
 
   rock(x, y, z, s = 1.5, mat = 'rock', collide = true) {
+    // Icosahedron is non-indexed: displace by a hash of the vertex position so shared corners stay
+    // welded (otherwise the faces tear apart into shards).
     const g = new THREE.IcosahedronGeometry(1, 1);
     const p = g.attributes.position;
+    const seed = this.rng() * 100;
     for (let i = 0; i < p.count; i++) {
-      const k = 0.75 + this.rng() * 0.5;
-      p.setXYZ(i, p.getX(i) * k, p.getY(i) * k * 0.7, p.getZ(i) * k);
+      const vx = p.getX(i);
+      const vy = p.getY(i);
+      const vz = p.getZ(i);
+      const h = Math.sin(vx * 12.9898 + vy * 78.233 + vz * 37.719 + seed) * 43758.5453;
+      const k = 0.78 + (h - Math.floor(h)) * 0.44;
+      p.setXYZ(i, vx * k, vy * k * 0.7, vz * k);
     }
     g.computeVertexNormals();
     const ry = this.rng() * Math.PI * 2;
@@ -474,6 +481,58 @@ export class MapBuilder {
       this.box(x - w / 2, y + h + 0.3, z, 0.3, 0.25, d + 0.3, o.trim, { collide: false });
       this.box(x + w / 2, y + h + 0.3, z, 0.3, 0.25, d + 0.3, o.trim, { collide: false });
     }
+  }
+
+  /**
+   * Enterable house with a flat walkable roof, parapets and external stairs.
+   * o.stairs: face ('n'|'s'|'e'|'w') the stairs run along; o.up: +1/-1 direction the stairs rise.
+   * Returns the roof top height.
+   */
+  house(cx, cz, w, d, h, mat, o = {}) {
+    const y = o.y || 0;
+    this.building(cx, y, cz, w, h, d, mat, { doors: o.doors || [], roof: o.roofMat || mat, floor: o.floor || 'concrete', trim: o.trim });
+    const top = y + h + 0.3;
+    const parH = o.parapet ?? 0.9;
+    const face = o.stairs || 'n';
+    const up = o.up || 1;
+    const alongX = face === 'n' || face === 's';
+    const half = alongX ? w / 2 : d / 2;
+    const run = Math.min(half * 2 - 3.2, (top - y) * 1.7);
+    const off = up * (half - 1.5); // landing centre offset along the face
+    const out = face === 'n' || face === 'w' ? -1 : 1;
+    const line = (alongX ? cz + out * (d / 2 + 1.1) : cx + out * (w / 2 + 1.1));
+    const sMat = o.stairMat || 'metal';
+    if (alongX) {
+      const lx = cx + off;
+      const sc = lx - up * (1.3 + run / 2);
+      this.stairs(sc, y, line, run, top - y, 2.2, up > 0 ? 'x+' : 'x-', sMat);
+      this.box(lx, top - 0.3, line, 2.6, 0.3, 2.2, sMat);
+      this.box(lx + up * 1.1, y, line + out * 0.9, 0.3, top - 0.3 - y, 0.3, 'metalDark');
+    } else {
+      const lz = cz + off;
+      const sc = lz - up * (1.3 + run / 2);
+      this.stairs(line, y, sc, 2.2, top - y, run, up > 0 ? 'z+' : 'z-', sMat);
+      this.box(line, top - 0.3, lz, 2.2, 0.3, 2.6, sMat);
+      this.box(line + out * 0.9, y, lz + up * 1.1, 0.3, top - 0.3 - y, 0.3, 'metalDark');
+    }
+    if (parH > 0) {
+      const pm = o.parapetMat || mat;
+      // parapets with a gap where the landing meets the roof
+      const seg = (fc) => {
+        const ax = fc === 'n' || fc === 's';
+        const L = ax ? w : d;
+        const fix = fc === 'n' ? cz - d / 2 + 0.2 : fc === 's' ? cz + d / 2 - 0.2 : fc === 'w' ? cx - w / 2 + 0.2 : cx + w / 2 - 0.2;
+        const parts = fc === face ? [[-L / 2, off - 1.4], [off + 1.4, L / 2]] : [[-L / 2, L / 2]];
+        for (const [a, b2] of parts) {
+          if (b2 - a < 0.2) continue;
+          const mid = (a + b2) / 2;
+          if (ax) this.box(cx + mid, top, fix, b2 - a, parH, 0.4, pm);
+          else this.box(fix, top, cz + mid, 0.4, parH, b2 - a, pm);
+        }
+      };
+      for (const fc of ['n', 's', 'e', 'w']) seg(fc);
+    }
+    return top;
   }
 
   /** Solid tower block with decorative windows (non-enterable, used as map boundary filler). */

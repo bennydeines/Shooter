@@ -64,8 +64,16 @@ const _e = new THREE.Euler();
 // Shape helpers (all return fresh indexed BufferGeometries; caller applies transforms)
 // ---------------------------------------------------------------------------------------------
 
+// When a character's merged meshes are already cached, _build only needs to create the bones:
+// shape helpers then return a shared placeholder instead of generating geometry.
+let DRY = false;
+const DUMMY = new THREE.BufferGeometry();
+// merged per-material geometries per character id (geometry depends only on the character build)
+const GEO_CACHE = new Map();
+
 /** Tapered, slightly muscular limb hanging from y=0 down to y=-len. */
 function limb(rTop, rBot, len, seg = 14, bulge = 0.1) {
+  if (DRY) return DUMMY;
   const pts = [];
   const capT = rTop * 0.9;
   const capB = rBot * 0.9;
@@ -89,6 +97,7 @@ function limb(rTop, rBot, len, seg = 14, bulge = 0.1) {
 
 /** Partial ellipsoid shell (armor plates, visors, pauldrons). */
 function shell(rx, ry, rz, phiStart, phiLen, thetaStart, thetaLen, ws = 20, hs = 10) {
+  if (DRY) return DUMMY;
   const g = new THREE.SphereGeometry(1, ws, hs, phiStart, phiLen, thetaStart, thetaLen);
   g.scale(rx, ry, rz);
   return g;
@@ -100,18 +109,22 @@ function ell(rx, ry, rz, ws = 18, hs = 12) {
 
 /** Open cylinder segment (curved plate). theta measured from +Z; front of the body is -Z (theta=PI). */
 function arc(rTop, rBot, h, center, width, seg = 12) {
+  if (DRY) return DUMMY;
   return new THREE.CylinderGeometry(rTop, rBot, h, seg, 1, true, center - width / 2, width);
 }
 
 function rb(w, h, d, r = 0.02, seg = 1) {
+  if (DRY) return DUMMY;
   return new RoundedBoxGeometry(w, h, d, seg, Math.min(r, w / 2.2, h / 2.2, d / 2.2));
 }
 
 function cy(rt, rbt, h, seg = 12) {
+  if (DRY) return DUMMY;
   return new THREE.CylinderGeometry(rt, rbt, h, seg);
 }
 
 function tor(R, r, seg = 24, rs = 6) {
+  if (DRY) return DUMMY;
   return new THREE.TorusGeometry(R, r, rs, seg);
 }
 
@@ -132,8 +145,14 @@ export class CharacterModel {
     this.deathT = -1;
     this.bones = [];
     this.parts = [];
-    this._build(B);
-    this._finalize();
+    const cached = GEO_CACHE.get(charDef.id);
+    DRY = !!cached;
+    try {
+      this._build(B);
+    } finally {
+      DRY = false;
+    }
+    this._finalize(cached);
     this.weapon = null;
   }
 
@@ -147,15 +166,39 @@ export class CharacterModel {
 
   /** Queue a rigid part attached to a bone (local transform). */
   _p(geo, mat, bone, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
+    if (DRY) {
+      if (geo !== DUMMY) geo.dispose();
+      return;
+    }
     _e.set(rx, ry, rz, 'XYZ');
     _q.setFromEuler(_e);
     const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), _q.clone(), new THREE.Vector3(sx, sy, sz));
     this.parts.push({ geo, mat, bone, m });
   }
 
-  _finalize() {
+  _finalize(cached) {
     // bind pose world matrices relative to the root
     this.root.updateMatrixWorld(true);
+    this.skeleton = new THREE.Skeleton(this.bones);
+    if (!cached) {
+      cached = this._mergeParts();
+      GEO_CACHE.set(this.def.id, cached);
+    }
+    for (const [mat, geo] of cached) {
+      const mesh = new THREE.SkinnedMesh(geo, this.mats[mat]);
+      mesh.castShadow = mat !== 'accent';
+      mesh.receiveShadow = true;
+      mesh.userData.matKey = mat;
+      mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.6);
+      this.root.add(mesh);
+      mesh.bind(this.skeleton); // bind matrix = root's bind-time world matrix
+      this.meshes.push(mesh);
+    }
+    this.parts = null;
+  }
+
+  /** Bakes all queued parts into one rigidly skinned geometry per material. */
+  _mergeParts() {
     const rootInv = new THREE.Matrix4().copy(this.root.matrixWorld).invert();
     const groups = new Map();
     for (const p of this.parts) {
@@ -181,20 +224,14 @@ export class CharacterModel {
       if (!groups.has(p.mat)) groups.set(p.mat, []);
       groups.get(p.mat).push(g);
     }
-    this.skeleton = new THREE.Skeleton(this.bones);
+    const out = [];
     for (const [mat, geos] of groups) {
       const merged = mergeGeometries(geos, false);
       for (const g of geos) g.dispose();
-      const mesh = new THREE.SkinnedMesh(merged, this.mats[mat]);
-      mesh.castShadow = mat !== 'accent';
-      mesh.receiveShadow = true;
-      mesh.userData.matKey = mat;
-      mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.6);
-      this.root.add(mesh);
-      mesh.bind(this.skeleton); // bind matrix = root's bind-time world matrix
-      this.meshes.push(mesh);
+      merged.userData.shared = true; // shared by every instance of this character: never dispose
+      out.push([mat, merged]);
     }
-    this.parts = null;
+    return out;
   }
 
   _build(B) {

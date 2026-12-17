@@ -34,19 +34,23 @@ export class NavGrid {
         const x = this.minX + (ix + 0.5) * cell;
         const z = this.minZ + (iz + 0.5) * cell;
         const list = w.query(x - 0.05, -60, z - 0.05, x + 0.05, 200, z + 0.05);
-        const hs = [];
+        const raw = [];
         for (const c of list) {
           if (!c.walkable) continue;
-          const t = c.topAt(x, z);
           if (c.tag === 'lava' || c.tag === 'kill') continue;
-          let dup = false;
-          for (const h of hs) if (Math.abs(h - t) < 0.2) dup = true;
-          if (!dup) hs.push(t);
+          raw.push(c.topAt(x, z));
         }
-        hs.sort((a, b) => a - b);
+        raw.sort((a, b) => a - b);
+        // merge surfaces that are stacked within a step height, keeping the top one
+        // (e.g. ground 0 / sidewalk 0.15 / floor 0.27 -> one node at 0.27)
+        const hs = [];
+        for (const t of raw) {
+          if (hs.length && t - hs[hs.length - 1] < 0.2) hs[hs.length - 1] = t;
+          else hs.push(t);
+        }
         const ids = [];
         for (const h of hs) {
-          if (!w.boxFree(x, h, z, R, H, 0.12)) continue;
+          if (!w.boxFree(x, h, z, R, H, 0.3)) continue; // bodies step up 0.55, so a lip of up to 0.3 is fine
           // reject if ground under the footprint is actually hazardous
           const g = w.groundAt(x, z, h + 0.05, 0.2);
           if (w.lastGround && (w.lastGround.tag === 'lava' || w.lastGround.tag === 'kill')) continue;
@@ -175,7 +179,8 @@ export class NavGrid {
     for (let i = 0; i < n; i++) if (comp[i] === best) this.mainNodes.push(i);
   }
 
-  nearest(x, y, z, maxR = 4) {
+  /** Nearest node to a point; mainOnly restricts to the main connected region (reachable goals). */
+  nearest(x, y, z, maxR = 4, mainOnly = false) {
     const cx = Math.floor((x - this.minX) / this.cell);
     const cz = Math.floor((z - this.minZ) / this.cell);
     let best = -1;
@@ -188,6 +193,7 @@ export class NavGrid {
           const c = this.cols[ix * this.nz + iz];
           if (!c) continue;
           for (const j of c) {
+            if (mainOnly && this.comp[j] !== this.mainComp) continue;
             const dy = this.y[j] - y;
             const vy = dy > 0.6 ? dy * 4 : Math.abs(dy) * 0.5;
             const d = Math.hypot(this.x[j] - x, this.z[j] - z) + vy;

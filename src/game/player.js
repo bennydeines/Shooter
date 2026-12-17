@@ -386,7 +386,7 @@ export class LocalPlayer {
   }
 
   onAbility(id) {
-    if (id === 'heal') this.flash('heal');
+    if (id === 'heal') this.screenFlash('heal');
   }
 
   medal(text, small = false) {
@@ -394,7 +394,7 @@ export class LocalPlayer {
     if (this.medals.length > 4) this.medals.shift();
   }
 
-  flash(kind) {
+  screenFlash(kind) {
     if (kind === 'heal') this.healFlash = 1;
   }
 

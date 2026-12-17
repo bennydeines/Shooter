@@ -198,6 +198,16 @@ class DominationMode extends BaseMode {
     }
   }
 
+  /** Point the bot is standing in that still needs capturing (or is contested): stay and fight there. */
+  botHold(a) {
+    for (const p of this.points) {
+      if (Math.hypot(a.pos.x - p.x, a.pos.z - p.z) < p.radius * 0.9 && Math.abs(a.pos.y - p.y) < 3.5) {
+        if (p.owner !== a.team || p.contested || p.capturing >= 0) return p;
+      }
+    }
+    return null;
+  }
+
   botGoal(a) {
     // choose a point not owned by our team, prefer nearest; defenders sometimes hold
     let best = null;
@@ -264,6 +274,11 @@ class KothMode extends BaseMode {
       if (p.owner >= 0) this.teamScore[p.owner] += 1;
       for (const t of [0, 1]) if (this.teamScore[t] >= this.limit) this.end({ team: t });
     }
+  }
+
+  botHold(a) {
+    const p = this.point;
+    return Math.hypot(a.pos.x - p.x, a.pos.z - p.z) < p.radius * 0.9 && Math.abs(a.pos.y - p.y) < 3.5 ? p : null;
   }
 
   botGoal() {
@@ -373,7 +388,7 @@ class HordeMode extends BaseMode {
   startWave() {
     this.wave++;
     const humans = this.game.actors.filter((a) => !a.isEnemyAI).length;
-    const n = Math.round(4 + this.wave * 2.2 + humans * 1.5);
+    const n = Math.round(2 + this.wave * 1.7 + humans * 1.0);
     const list = [];
     const boss = this.wave % 5 === 0;
     for (let i = 0; i < n; i++) {
@@ -410,8 +425,11 @@ class HordeMode extends BaseMode {
     // spawn queue
     const alive = this.enemies.filter((e) => e.alive).length;
     this.spawnT -= dt;
-    if (this.toSpawn.length && alive < 12 + Math.floor(this.wave / 3) && this.spawnT <= 0) {
-      this.spawnT = 0.6;
+    // waves trickle in: limited number alive at once, ramping up with wave number and squad size
+    const humans = g.actors.filter((a) => !a.isEnemyAI).length;
+    const cap = Math.min(14, Math.round(2 + this.wave * 0.6 + humans * 0.5));
+    if (this.toSpawn.length && alive < cap && this.spawnT <= 0) {
+      this.spawnT = Math.max(0.5, 1.5 - this.wave * 0.1);
       this.spawnEnemy(this.toSpawn.shift());
     }
     if (!this.toSpawn.length && alive === 0) {
@@ -450,10 +468,10 @@ class HordeMode extends BaseMode {
       isBot: true,
       isEnemyAI: true,
       hpScale: T.hp * (T.boss ? 1 + this.wave * 0.1 : scaleHp),
-      dmgScale: (0.55 + this.wave * 0.035) * (T.boss ? 1.2 : 1),
+      dmgScale: (0.45 + this.wave * 0.03) * (T.boss ? 1.2 : 1),
       modelScale: T.scale,
       loadout: { primary: T.weapon, secondary: null, melee: T.weapon === 'katana' ? null : 'knife' },
-      difficulty: this.wave > 8 ? 'hard' : 'normal',
+      difficulty: this.wave > 9 ? 'hard' : this.wave > 4 ? 'normal' : 'easy',
     });
     a.speedMul = T.speed || 1;
     a.boss = !!T.boss;
@@ -486,8 +504,26 @@ class HordeMode extends BaseMode {
     }
   }
 
-  botGoal() {
-    return null;
+  /** Allied bots stick with the squad (preferably a human player) instead of roaming alone. */
+  botGoal(a) {
+    if (a.isEnemyAI) return null;
+    let lead = null;
+    let bd = Infinity;
+    for (const pass of [false, true]) {
+      for (const h of this.game.actors) {
+        if (h === a || !h.alive || h.isEnemyAI || (!pass && h.isBot)) continue;
+        const d = h.pos.distanceTo(a.pos);
+        if (d < bd) {
+          bd = d;
+          lead = h;
+        }
+      }
+      if (lead) break;
+    }
+    if (!lead) return null;
+    const ang = Math.random() * Math.PI * 2;
+    const r = 2.5 + Math.random() * 3.5;
+    return new THREE.Vector3(lead.pos.x + Math.cos(ang) * r, lead.pos.y, lead.pos.z + Math.sin(ang) * r);
   }
 
   hud() {
