@@ -2,6 +2,11 @@
 // the middle, a vehicle hangar in the west, a raised radar platform in the east, research domes.
 import * as THREE from 'three';
 import { neon, solid } from '../builder.js';
+import { composeMatrix } from '../../core/geom.js';
+
+const NOSE = new THREE.ConeGeometry(1.25, 2.6, 24, 1, true);
+const RIM = new THREE.TorusGeometry(1.22, 0.12, 6, 18);
+const RIM_S = new THREE.TorusGeometry(0.5, 0.08, 6, 14);
 
 export default {
   id: 'arctic',
@@ -82,16 +87,44 @@ export default {
     // wreck: fuselage, wing, tail
     const fx = 1;
     b.pipe(fx, 1.3, 0, 1.25, 9, 'x', 'white', { collide: true });
-    b.pipe(fx - 5.2, 1.4, 0, 0.95, 1.6, 'x', 'metal', { collide: false });
-    b.box(fx + 5, 0.06, 0, 2, 1.6, 2, 'metalDark');
+    // nose cone with dark cockpit glazing
+    b.geo(NOSE, 'white', composeMatrix(fx - 5.8, 1.3, 0, 0, 0, Math.PI / 2, 1, 1, 1));
+    b.box(fx - 4.95, 1.72, 0, 1.3, 0.55, 1.75, 'black', { rotZ: -0.42, collide: false });
+    b.box(fx - 4.5, 0.06, 0, 2.2, 1.2, 1.6, 'white', { collide: false });
+    // torn-off rear end: jagged dark rim and bent skin panels
+    b.geo(RIM, 'metalDark', composeMatrix(fx + 4.5, 1.3, 0, 0, Math.PI / 2, 0, 1, 1, 1));
+    for (const [y, z, a, l] of [[2.3, 0.6, 0.5, 1.1], [0.6, -0.8, -0.7, 0.9], [1.9, -1.0, 0.9, 0.8], [0.9, 1.0, -0.3, 1.2]]) {
+      b.box(fx + 4.9, y, z, l, 0.05, 0.5, 'white', { rotZ: a, rotY: a * 0.6, collide: false });
+    }
+    // wings: one planted in the ice, one snapped and leaning
     b.box(fx - 0.5, 0.06, 3.6, 2.6, 0.3, 6, 'white', { rotY: 0.2, rotZ: 0.15 });
     b.box(fx - 0.5, 1.0, -3.4, 2.4, 0.25, 4.6, 'white', { rotY: -0.3, rotX: -0.25, collide: false });
     b.box(fx - 0.5, 0.06, -3.4, 2.2, 1.0, 3.4, 'white', { rotY: -0.3 });
-    b.box(fx + 4.6, 2.2, 0, 1.6, 2.4, 0.25, 'white', { collide: false });
-    b.box(fx + 4.6, 3.9, 0, 1.2, 0.15, 0.3, neon(RED, 5), { collide: false, castShadow: false });
+    // engine nacelle under the planted wing
+    b.pipe(fx - 0.2, 0.6, 4.6, 0.5, 2.4, 'x', 'metal', { collide: true });
+    b.geo(RIM_S, 'metalDark', composeMatrix(fx - 1.4, 0.6, 4.6, 0, Math.PI / 2, 0, 1, 1, 1));
+    // detached tail section with fin and blinking beacon
+    const tx = fx + 8.5;
+    b.pipe(tx, 0.95, 2.2, 0.9, 3.2, 'z', 'white', { collide: true });
+    b.box(tx, 1.7, 3.0, 0.22, 2.2, 1.6, 'white', { collide: false });
+    b.box(tx, 1.75, 2.95, 0.26, 0.5, 1.5, neon(0xff7020, 1.5), { collide: false, castShadow: false });
+    b.box(tx, 3.9, 3.0, 0.3, 0.15, 1.0, neon(RED, 5), { collide: false, castShadow: false });
+    b.box(tx, 0.9, 0.2, 2.4, 0.08, 0.9, 'white', { rotY: 0.3, rotZ: 0.2, collide: false });
+    b.light(tx, 4.3, 3.0, RED, 10, 10, { flicker: 0.5 });
+    // livery stripe, cabin windows
     b.box(fx, 1.25, 1.27, 6, 0.18, 0.04, neon(0xff7020, 2), { collide: false, castShadow: false });
-    for (let i = 0; i < 5; i++) b.box(fx - 3 + i * 1.4, 1.75, -1.2, 0.5, 0.35, 0.05, 'black', { collide: false, castShadow: false });
-    b.light(fx + 4.6, 4.3, 0, RED, 10, 10, { flicker: 0.5 });
+    b.box(fx, 1.25, -1.27, 6, 0.18, 0.04, neon(0xff7020, 2), { collide: false, castShadow: false });
+    for (let i = 0; i < 5; i++) {
+      b.box(fx - 3 + i * 1.4, 1.75, -1.2, 0.5, 0.35, 0.05, 'black', { collide: false, castShadow: false });
+      b.box(fx - 3 + i * 1.4, 1.75, 1.2, 0.5, 0.35, 0.05, 'black', { collide: false, castShadow: false });
+    }
+    // scorch marks and scattered debris on the ice
+    for (const [x, z, w, d, r] of [[fx + 2, 1.8, 5, 2.2, 0.3], [fx + 6.5, 0.8, 3.5, 2.8, -0.5], [fx - 3, -1.5, 3, 1.8, 0.8]]) {
+      b.box(x, 0.06, z, w, 0.012, d, 'metalDark', { rotY: r, collide: false, castShadow: false });
+    }
+    for (const [x, z, w, h, d, r] of [[fx + 6.2, -2.4, 0.9, 0.4, 0.6, 0.7], [fx - 2.5, 2.2, 0.6, 0.3, 1.1, 0.2], [fx + 3.2, -2.9, 1.3, 0.12, 0.7, -0.4], [fx + 10.5, -0.6, 0.7, 0.5, 0.7, 1.1]]) {
+      b.box(x, 0.06, z, w, h, d, 'metal', { rotY: r, rotZ: 0.2, collide: false });
+    }
 
     // ---- west hangar (A)
     const HX = -32;
