@@ -1,7 +1,7 @@
 # VOLTSTRIKE
 
 Taktischer 3D-Arena-Shooter, der komplett im Browser läuft – ohne Installation, ohne Plugins.
-Das ganze Spiel ist **eine einzige HTML-Datei** (ca. 1,2 MB): Grafik, Texturen, Sounds und Musik
+Das ganze Spiel ist **eine einzige HTML-Datei** (ca. 1,4 MB): Grafik, Texturen, Sounds und Musik
 werden beim Start prozedural erzeugt.
 
 - 5 Karten, 6 Spielmodi, 8 Operatoren mit eigenen Fähigkeiten und Skins
