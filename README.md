@@ -107,7 +107,8 @@ npm run build
 
 `npm run build` erzeugt `dist/index.html` – die komplette, eigenständige Spieldatei.
 
-Technik: [three.js](https://threejs.org/) (WebGL, PBR-Materialien, Schatten, Bloom, Tone-Mapping, SMAA),
+Technik: [three.js](https://threejs.org/) (WebGL, PBR-Materialien, Schatten, Bloom, SSAO, Tone-Mapping mit
+Farbgrading pro Karte, SMAA),
 Vite mit `vite-plugin-singlefile`. Alle Modelle und Karten werden im Code erzeugt,
 Sound und Musik über die Web-Audio-API synthetisiert. Bots navigieren über ein automatisch aus
 der Kollisionswelt erzeugtes Navigationsgitter (A*).
