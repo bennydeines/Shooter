@@ -469,7 +469,7 @@ export class Actor {
     }
 
     // aim
-    const canAim = def.type !== 'melee' && !this.sprinting && this.meleeT < 0 && !(w.reloading && def.scope === 'sniper');
+    const canAim = def.type !== 'melee' && !this.sprinting && this.meleeT < 0 && !(w.reloading && (def.scope === 'sniper' || def.scope === 'lpvo'));
     this.aiming = cmd.aim && canAim && this.switchT <= 0;
     let adsSpeed = 1 / (def.adsTime || 0.2);
     if (this.hasPassive('steady')) adsSpeed *= 1.35;

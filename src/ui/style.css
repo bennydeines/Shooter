@@ -47,17 +47,35 @@ canvas#game { position: fixed; inset: 0; display: block; outline: none; }
 .hv-flash.heal { background: radial-gradient(ellipse at center, rgba(0,0,0,0) 40%, rgba(40, 255, 140, 0.35) 100%); }
 .hv-flash.spawn { background: radial-gradient(ellipse at center, rgba(0,0,0,0) 30%, rgba(60, 200, 255, 0.35) 100%); }
 
-.hv-scope { position: absolute; inset: 0; display: none; }
+.hv-scope { position: absolute; inset: 0; display: none; overflow: hidden; }
 .hv-scope .scope-ring {
   position: absolute; left: 50%; top: 50%; width: 92vmin; height: 92vmin; transform: translate(-50%, -50%);
   border-radius: 50%;
-  box-shadow: 0 0 0 200vmax #020304, inset 0 0 60px 20px rgba(0,0,0,0.9);
-  border: 2px solid #000;
+  box-shadow: 0 0 0 200vmax #020304, inset 0 0 70px 26px rgba(0,0,0,0.92), inset 0 0 6px 2px rgba(0,0,0,1);
+  background: radial-gradient(circle at 42% 38%, rgba(140,170,210,0.05), rgba(0,0,0,0) 45%), radial-gradient(circle, rgba(0,0,0,0) 62%, rgba(10,20,30,0.35) 100%);
 }
-.hv-scope .scope-h, .hv-scope .scope-v { position: absolute; background: rgba(0,0,0,0.9); }
-.hv-scope .scope-h { left: 0; right: 0; top: 50%; height: 1px; }
-.hv-scope .scope-v { top: 0; bottom: 0; left: 50%; width: 1px; }
-.hv-scope .scope-dot { position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px; background: #ff2a2a; border-radius: 50%; box-shadow: 0 0 6px #ff2a2a; }
+.hv-scope .scope-h, .hv-scope .scope-v { position: absolute; background: rgba(0,0,0,0.92); }
+.hv-scope .scope-h { left: 4vmin; right: 4vmin; top: 50%; height: 1px; }
+.hv-scope .scope-v { top: 4vmin; bottom: 4vmin; left: 50%; width: 1px; }
+/* duplex posts */
+.hv-scope .scope-post { position: absolute; background: #000; }
+.hv-scope .scope-post.l { left: 4vmin; right: calc(50% + 14vmin); top: 50%; height: 5px; margin-top: -2px; }
+.hv-scope .scope-post.r { right: 4vmin; left: calc(50% + 14vmin); top: 50%; height: 5px; margin-top: -2px; }
+.hv-scope .scope-post.b { bottom: 4vmin; top: calc(50% + 14vmin); left: 50%; width: 5px; margin-left: -2px; }
+.hv-scope .scope-circ { display: none; }
+.hv-scope .scope-dot { position: absolute; left: 50%; top: 50%; width: 3px; height: 3px; margin: -1.5px; background: #ff2a1a; border-radius: 50%; box-shadow: 0 0 4px rgba(255,40,20,0.9); }
+/* low-power variable optic: thinner housing, illuminated circle-dot */
+.hv-scope.lpvo .scope-ring { width: 96vmin; height: 96vmin; box-shadow: 0 0 0 200vmax #030405, inset 0 0 46px 14px rgba(0,0,0,0.85), inset 0 0 5px 2px rgba(0,0,0,1); }
+.hv-scope.lpvo .scope-h { left: calc(50% - 12vmin); right: calc(50% - 12vmin); }
+.hv-scope.lpvo .scope-v { top: calc(50% + 1.2vmin); bottom: 3vmin; }
+.hv-scope.lpvo .scope-post.l { right: calc(50% + 12vmin); height: 4px; margin-top: -1.5px; }
+.hv-scope.lpvo .scope-post.r { left: calc(50% + 12vmin); height: 4px; margin-top: -1.5px; }
+.hv-scope.lpvo .scope-post.b { top: calc(50% + 12vmin); width: 4px; margin-left: -1.5px; }
+.hv-scope.lpvo .scope-circ {
+  display: block; position: absolute; left: 50%; top: 50%; width: 5vmin; height: 5vmin; transform: translate(-50%, -50%);
+  border: 1.5px solid rgba(255,50,25,0.9); border-radius: 50%; box-shadow: 0 0 4px rgba(255,40,20,0.6);
+}
+.hv-scope.lpvo .scope-dot { width: 4px; height: 4px; margin: -2px; }
 
 .hv-dot {
   position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px; border-radius: 50%;

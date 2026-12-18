@@ -479,7 +479,7 @@ export class BotBrain {
     if (d.type === 'melee') return 1.2;
     if (d.pellets) return 6;
     if (d.scope === 'sniper') return 40;
-    if (d.scope === 'holo') return 26;
+    if (d.scope === 'lpvo' || d.scope === 'holo') return 26;
     if (d.type === 'projectile' && d.projectile.splashR > 3) return 18;
     if (d.rpm > 800) return 10;
     return 16;

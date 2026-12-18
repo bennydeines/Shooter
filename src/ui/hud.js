@@ -37,7 +37,7 @@ class HudView {
     this.root = root;
     this.vignette = el('div', 'hv-vignette', root);
     this.flashEl = el('div', 'hv-flash', root);
-    this.scope = el('div', 'hv-scope', root, '<div class="scope-ring"></div><div class="scope-h"></div><div class="scope-v"></div><div class="scope-dot"></div>');
+    this.scope = el('div', 'hv-scope', root, '<div class="scope-ring"></div><div class="scope-h"></div><div class="scope-v"></div><div class="scope-post l"></div><div class="scope-post r"></div><div class="scope-post b"></div><div class="scope-circ"></div><div class="scope-dot"></div>');
     this.markers = el('div', 'hv-markers', root);
     this.markerPool = [];
     this.dot = el('div', 'hv-dot', root);
@@ -163,9 +163,11 @@ class HudView {
 
     // ---- scope / crosshair
     const ads = a.ads;
-    const sniper = alive && def && def.scope === 'sniper' && ads > 0.88;
+    const sniper = alive && def && (def.scope === 'sniper' || def.scope === 'lpvo') && ads > 0.88;
     this.set('scope', this.scope, 'display', sniper ? 'block' : 'none');
-    const showDot = alive && def && def.type !== 'melee' && ads > 0.6 && !sniper;
+    if (sniper) this.set('scopeK', this.scope, 'class', 'hv-scope ' + def.scope);
+    // real sights carry the aim point; only weapons without sights get a HUD dot
+    const showDot = alive && def && def.noSights && ads > 0.6;
     this.set('dot', this.dot, 'display', showDot ? 'block' : 'none');
     let crossOp = alive ? 1 - Math.min(1, ads * 2) : 0;
     if (a.sprinting) crossOp *= 0.25;

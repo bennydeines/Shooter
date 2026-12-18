@@ -81,7 +81,7 @@ function buildArm(mats, left) {
   fore.position.set(0, -0.005, 0.24);
   const plate = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.05, 0.2), mats.armor);
   plate.position.set(left ? 0.01 : -0.01, 0.035, 0.22);
-  const strip = new THREE.Mesh(new THREE.BoxGeometry(0.087, 0.006, 0.16), mats.accent);
+  const strip = new THREE.Mesh(new THREE.BoxGeometry(0.087, 0.006, 0.16), mats.dark);
   strip.position.set(left ? 0.01 : -0.01, 0.062, 0.22);
   const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.04, 10), mats.dark);
   cuff.rotation.x = Math.PI / 2;
@@ -138,7 +138,7 @@ export class LocalPlayer {
     this.vmKey.position.set(1.2, 1.6, 0.6);
     this.vmKey.target.position.set(0, -0.3, -1);
     this.vmCamera.add(this.vmKey, this.vmKey.target);
-    this.vmRim = new THREE.DirectionalLight(0x9fc8ff, 0.45);
+    this.vmRim = new THREE.DirectionalLight(0xd0dcf0, 0.32);
     this.vmRim.position.set(-1.5, 0.4, -1.2);
     this.vmRim.target.position.set(0.2, -0.2, -0.3);
     this.vmCamera.add(this.vmRim, this.vmRim.target);
@@ -533,7 +533,9 @@ export class LocalPlayer {
     if (ud.oneHand) hip.set(0.17 * narrow, -0.17, -0.4);
     if (melee) hip.set(0.2 * narrow, -0.22, -0.36);
     const sightY = ud.sightY || 0.1;
-    const adsPos = _v2.set(-(ud.sightX || 0), -sightY, def && def.scope === 'sniper' ? -0.16 : -0.26 - (ud.oneHand ? 0.1 : 0));
+    // eye on the sight line: reticle / front post lands exactly on the screen centre
+    const adsPos = _v2.set(-(ud.sightX || 0), -sightY, -(ud.eyeZ ?? (ud.oneHand ? 0.34 : 0.25)));
+    if (def && def.noSights) adsPos.set(hip.x * 0.6, hip.y * 0.75, hip.z);
     const base = hip.clone().lerp(adsPos, ads);
     let rx = 0;
     let ry = 0;
@@ -735,7 +737,7 @@ export class LocalPlayer {
     } else this.armL.visible = false;
 
     // hide viewmodel while scoped with sniper
-    const scoped = def && def.scope === 'sniper' && ads > 0.88;
+    const scoped = def && (def.scope === 'sniper' || def.scope === 'lpvo') && ads > 0.88;
     this.vmRoot.visible = !scoped;
   }
 
