@@ -25,6 +25,8 @@ export default {
     weather: 'snow',
     exposure: 0.92,
     bloom: { strength: 0.4, radius: 0.45, threshold: 0.92 },
+    // color grading (display space): white balance, shadow tint, highlight tint
+    grade: { tint: [0.96, 1, 1.05], lift: [0, 0.005, 0.02], gain: [0.98, 1, 1.03], saturation: 0.92, contrast: 1.06, vignette: 0.3 },
     music: 'battle',
   },
 

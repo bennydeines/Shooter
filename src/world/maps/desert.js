@@ -20,6 +20,8 @@ export default {
     weather: 'dust',
     exposure: 1.0,
     bloom: { strength: 0.45, radius: 0.45, threshold: 0.9 },
+    // color grading (display space): white balance, shadow tint, highlight tint
+    grade: { tint: [1.04, 1, 0.94], lift: [0, 0.01, 0.025], gain: [1.04, 1, 0.93], saturation: 1.06, contrast: 1.1, vignette: 0.3 },
     music: 'battle',
   },
 

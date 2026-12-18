@@ -4,7 +4,8 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { Pass } from 'three/addons/postprocessing/Pass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { GradePass } from './grade.js';
+import { AOPass } from './ao.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { FXAAPass } from 'three/addons/postprocessing/FXAAPass.js';
 
@@ -12,22 +13,23 @@ export const QUALITY = {
   // lights = point-light slots for map lights, fxLights = pooled lights for muzzle flashes/explosions
   low: { label: 'Niedrig', pixelRatio: 0.75, shadows: false, shadowSize: 1024, bloom: false, aa: 'fxaa', particles: 0.35, lights: 2, fxLights: 1 },
   medium: { label: 'Mittel', pixelRatio: 1.0, shadows: true, shadowSize: 2048, bloom: true, aa: 'fxaa', particles: 0.65, lights: 4, fxLights: 2 },
-  high: { label: 'Hoch', pixelRatio: 1.25, shadows: true, shadowSize: 4096, bloom: true, aa: 'smaa', particles: 1, lights: 6, fxLights: 3 },
-  ultra: { label: 'Ultra', pixelRatio: 2.0, shadows: true, shadowSize: 4096, bloom: true, aa: 'smaa', particles: 1.3, lights: 8, fxLights: 4 },
+  high: { label: 'Hoch', pixelRatio: 1.25, shadows: true, shadowSize: 4096, bloom: true, aa: 'smaa', particles: 1, lights: 6, fxLights: 3, ao: { samples: 8, radius: 0.7, intensity: 0.9 } },
+  ultra: { label: 'Ultra', pixelRatio: 2.0, shadows: true, shadowSize: 4096, bloom: true, aa: 'smaa', particles: 1.3, lights: 8, fxLights: 4, ao: { samples: 12, radius: 0.8, intensity: 1.0 } },
 };
 
 class MultiViewPass extends Pass {
-  constructor(owner) {
+  // part: 'world' (shadows + scene per view), 'vm' (first-person weapons) or 'all'
+  constructor(owner, part = 'all') {
     super();
     this.owner = owner;
+    this.part = part;
     this.needsSwap = false;
     this.clear = true;
   }
 
   render(renderer, writeBuffer, readBuffer) {
-    const o = this.owner;
     const rt = this.renderToScreen ? null : readBuffer;
-    o.drawViews(renderer, rt);
+    this.owner.drawViews(renderer, rt, this.part);
   }
 }
 
@@ -59,6 +61,7 @@ export class Renderer {
     this.split2 = 'h';
     this.prepass = null;
     this.usePrepass = true;
+    this.gradeParams = null;
     // tiny all-layer camera used to refresh the shadow map once per frame, so every caster
     // (including bodies hidden from their own first-person view) casts shadows in all views
     this.shadowCam = new THREE.PerspectiveCamera(1, 1, 0.001, 0.002);
@@ -75,6 +78,11 @@ export class Renderer {
     this.r.shadowMap.enabled = this.quality.shadows;
     this.buildComposer();
     this.resize();
+  }
+
+  setGrade(g) {
+    this.gradeParams = g || null;
+    this.gradePass?.setGrade(this.gradeParams);
   }
 
   setBloom(p) {
@@ -96,16 +104,29 @@ export class Renderer {
       depthBuffer: true,
       stencilBuffer: false,
     });
+    // depth texture for screen-space AO (the composer clones it for its second buffer)
+    if (q.ao) rt.depthTexture = new THREE.DepthTexture(rt.width, rt.height);
     const c = new EffectComposer(this.r, rt);
     c.setPixelRatio(pr);
-    this.viewPass = new MultiViewPass(this);
-    c.addPass(this.viewPass);
+    this.aoPass = null;
+    if (q.ao) {
+      // world -> AO -> weapons, so the viewmodel never gets world occlusion
+      c.addPass(new MultiViewPass(this, 'world'));
+      this.aoPass = new AOPass(this, q.ao);
+      c.addPass(this.aoPass);
+      c.addPass(new MultiViewPass(this, 'vm'));
+    } else {
+      c.addPass(new MultiViewPass(this, 'all'));
+    }
     this.bloomPass = null;
     if (q.bloom) {
       this.bloomPass = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), this.bloomParams.strength, this.bloomParams.radius, this.bloomParams.threshold);
       c.addPass(this.bloomPass);
     }
-    c.addPass(new OutputPass());
+    // tone mapping + color grading + vignette (+ subtle chromatic aberration on high/ultra)
+    this.gradePass = new GradePass(this, { high: 0.006, ultra: 0.008 }[this.qualityName] || 0);
+    this.gradePass.setGrade(this.gradeParams);
+    c.addPass(this.gradePass);
     if (q.aa === 'smaa') c.addPass(new SMAAPass());
     else if (q.aa === 'fxaa') c.addPass(new FXAAPass());
     this.composer = c;
@@ -278,16 +299,20 @@ export class Renderer {
     }
   }
 
-  drawViews(renderer, rt) {
+  drawViews(renderer, rt, part = 'all') {
     const scene = this.scene;
+    const world = part !== 'vm';
+    const vm = part !== 'world';
     renderer.setRenderTarget(rt);
     renderer.setScissorTest(false);
-    renderer.setClearColor(0x000000, 1);
-    renderer.clear(true, true, false);
+    if (world) {
+      renderer.setClearColor(0x000000, 1);
+      renderer.clear(true, true, false);
+    }
     if (!scene) return;
     const W = rt ? rt.width : renderer.domElement.width;
     const H = rt ? rt.height : renderer.domElement.height;
-    if (renderer.shadowMap.enabled && this.views.length) {
+    if (world && renderer.shadowMap.enabled && this.views.length) {
       renderer.shadowMap.needsUpdate = true;
       if (rt) {
         rt.viewport.set(0, 0, 1, 1);
@@ -319,10 +344,12 @@ export class Renderer {
         renderer.setScissor(x / pr, y / pr, w / pr, h / pr);
         renderer.setScissorTest(true);
       }
-      v.beforeRender?.(v);
-      if (this.prepass && this.usePrepass) renderer.render(this.prepass.scene, v.camera);
-      renderer.render(scene, v.camera);
-      if (v.vmScene) {
+      if (world) {
+        v.beforeRender?.(v);
+        if (this.prepass && this.usePrepass) renderer.render(this.prepass.scene, v.camera);
+        renderer.render(scene, v.camera);
+      }
+      if (vm && v.vmScene) {
         renderer.clearDepth();
         renderer.render(v.vmScene, v.vmCamera);
       }

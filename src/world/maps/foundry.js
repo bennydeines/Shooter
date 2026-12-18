@@ -25,6 +25,8 @@ export default {
     weather: 'embers',
     exposure: 1.25,
     bloom: { strength: 0.85, radius: 0.55, threshold: 0.8 },
+    // color grading (display space): white balance, shadow tint, highlight tint
+    grade: { tint: [1.02, 0.99, 0.96], lift: [0.006, 0.004, 0.008], gain: [1.05, 1.01, 0.96], gamma: [1.04, 1.04, 1.04], saturation: 1.04, contrast: 1.05, vignette: 0.36 },
     music: 'battle',
   },
 

@@ -20,6 +20,8 @@ export default {
     weather: 'fireflies',
     exposure: 1.05,
     bloom: { strength: 0.6, radius: 0.5, threshold: 0.86 },
+    // color grading (display space): white balance, shadow tint, highlight tint
+    grade: { tint: [1.03, 1, 0.95], lift: [0, 0.012, 0.02], gain: [1.03, 1, 0.95], saturation: 1.12, contrast: 1.06, vignette: 0.32 },
     music: 'battle',
   },
 

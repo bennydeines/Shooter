@@ -26,6 +26,8 @@ export default {
     weather: 'rain',
     exposure: 1.05,
     bloom: { strength: 0.95, radius: 0.55, threshold: 0.82 },
+    // color grading (display space): white balance, shadow tint, highlight tint
+    grade: { tint: [0.98, 0.98, 1.04], lift: [0, 0.005, 0.02], gain: [1.04, 0.98, 1.04], saturation: 1.12, contrast: 1.1, vignette: 0.38 },
     music: 'neon',
   },
 

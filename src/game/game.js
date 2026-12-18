@@ -107,6 +107,7 @@ export class Game {
     this.env = setupEnvironment(this.scene, this.renderer.r, def.theme, def.bounds, q);
     this.renderer.r.toneMappingExposure = def.theme.exposure ?? 1;
     this.renderer.setBloom(def.theme.bloom);
+    this.renderer.setGrade(def.theme.grade);
     this.nav = new NavGrid(this.world, def.bounds, 1).build();
     this.effects = new Effects(this.scene, q);
     for (const p of b.pickups) {
@@ -955,6 +956,7 @@ export class Game {
     this.lightSlots?.dispose();
     this.renderer.setShadowCache(null);
     this.renderer.setPrepass(null);
+    this.renderer.setGrade(null);
     this.scene.traverse((o) => {
       if (o.geometry && !o.geometry.userData?.shared) o.geometry.dispose?.();
     });
