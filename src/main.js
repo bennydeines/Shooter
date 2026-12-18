@@ -35,7 +35,7 @@ class App {
     this.fpsEl.id = 'fps';
     document.body.appendChild(this.fpsEl);
     this.fps = 60;
-    this.perf = { acc: 0, frames: 0, slow: 0 };
+    this.resetPerf();
     this.dynScale = 1;
     this.applySettings();
     this.showroom = new Showroom(this.renderer);
@@ -170,6 +170,7 @@ class App {
       this.renderer.layoutViews();
       this.menu.hide();
       this.state = 'game';
+      this.resetPerf();
       if (audio.ready) audio.startMusic('battle');
       if (this.hasKbmPlayer()) this.input.requestLock();
     }, 60);
@@ -279,29 +280,51 @@ class App {
     }
   }
 
+  resetPerf() {
+    // warm: ignore the first seconds of a match (shader compiles, texture uploads)
+    this.perf = { acc: 0, frames: 0, slow: 0, warm: 3, good: 0, block: 0, failAt: 9, fails: 0 };
+  }
+
   adaptResolution(dt) {
-    // dynamic resolution: keep the game smooth on weaker GPUs
+    // dynamic resolution: keep >= ~55 FPS on weaker GPUs, scale back up when there is headroom.
+    // Frames slower than 20 ms count as slow; a resolution step that turned out too slow is not
+    // retried for a while (with growing back-off) so the scale does not oscillate.
     const p = this.perf;
+    if (p.warm > 0) {
+      p.warm -= dt;
+      return;
+    }
+    p.block = Math.max(0, p.block - dt);
     p.acc += dt;
     p.frames++;
-    if (dt > 1 / 45) p.slow++;
-    if (p.acc < 2.5) return;
+    if (dt > 1 / 50) p.slow++;
+    if (p.acc < 2) return;
     const slowRatio = p.slow / p.frames;
     const avg = p.acc / p.frames;
-    let changed = false;
-    if (slowRatio > 0.25 && this.dynScale > 0.6) {
-      this.dynScale = Math.max(0.6, this.dynScale - 0.1);
-      changed = true;
-    } else if (avg < 1 / 70 && this.dynScale < 1) {
-      this.dynScale = Math.min(1, this.dynScale + 0.05);
-      changed = true;
-    }
     p.acc = 0;
     p.frames = 0;
     p.slow = 0;
-    if (changed) {
+    const MIN = 0.55;
+    let next = this.dynScale;
+    if (slowRatio > 0.2 && this.dynScale > MIN) {
+      p.failAt = this.dynScale;
+      p.fails++;
+      p.block = Math.min(120, 15 * 2 ** (p.fails - 1));
+      next = Math.max(MIN, this.dynScale - (slowRatio > 0.6 ? 0.15 : 0.1));
+      p.good = 0;
+    } else if (slowRatio < 0.03 && avg < 1 / 56 && this.dynScale < 1) {
+      p.good++;
+      const step = Math.min(1, this.dynScale + 0.05);
+      if (p.good >= 2 && (p.block <= 0 || step < p.failAt - 0.01)) {
+        next = step;
+        p.good = 0;
+      }
+    } else p.good = 0;
+    if (Math.abs(next - this.dynScale) > 1e-3) {
+      this.dynScale = +next.toFixed(2);
       this.renderer.renderScale = settings.renderScale * this.dynScale;
       this.renderer.resize();
+      p.warm = 0.5; // the resize itself causes a hitch
     }
   }
 

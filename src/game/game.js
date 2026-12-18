@@ -4,6 +4,7 @@ import { CollisionWorld } from '../world/collision.js';
 import { MapBuilder } from '../world/builder.js';
 import { setupEnvironment } from '../world/env.js';
 import { NavGrid } from '../world/navgrid.js';
+import { LightSlots } from '../world/lights.js';
 import { mapById } from '../world/maps/index.js';
 import { updateAnimatedMaterials, neon } from '../core/materials.js';
 import { Actor } from './actor.js';
@@ -80,6 +81,7 @@ export class Game {
     this.endT = 0;
     this.slowmo = 1;
     this.pointMarkers = [];
+    this._viewPos = [];
   }
 
   // ------------------------------------------------------------------------------------------
@@ -94,10 +96,11 @@ export class Game {
     this.world.bounds = def.bounds;
     this.world.killY = def.killY ?? -20;
     const b = new MapBuilder(this.world, 7);
-    b.lightBudget = q.lights;
     def.build(b);
     b.finalize();
     this.scene.add(b.root);
+    this.lightSlots = new LightSlots(this.scene, q.lights);
+    for (const l of b.lights) this.lightSlots.add(l.x, l.y, l.z, l.color, l.intensity, l.distance, l.flicker);
     this.builder = b;
     this.mapSpawns = b.spawns;
     this.mapPoints = b.points;
@@ -166,6 +169,10 @@ export class Game {
     for (const a of this.actors) this.spawnAt(a, this.mode.pickSpawn(a));
     // views
     this.renderer.scene = this.scene;
+    this.renderer.setShadowCache(this.env.sun, this.scene);
+    const statics = [];
+    this.builder.root.traverse((o) => { if (o.userData.staticShadow) statics.push(o); });
+    this.renderer.setPrepass(statics);
     this.renderer.setViews(this.locals.map((lp) => lp.view));
     this.app.hud.setup(this);
     this.countdown = cfg.skipCountdown ? 0 : 3.2;
@@ -866,9 +873,6 @@ export class Game {
 
     // world animation
     for (const d of this.builder.dynamic) d.update(dt, this.time);
-    for (const l of this.builder.lights) {
-      if (l.userData.flicker) l.intensity = l.userData.base * (0.75 + Math.random() * 0.25);
-    }
     updateAnimatedMaterials(this.time);
     updateSkinMaterials(this.time);
     this.env.update(this.time);
@@ -876,6 +880,18 @@ export class Game {
 
     // views & HUD
     for (const lp of this.locals) lp.updateView(dt);
+    this._viewPos.length = 0;
+    for (const lp of this.locals) this._viewPos.push(lp.camera.position);
+    this.lightSlots.update(this._viewPos);
+    this.effects.viewPos = this._viewPos;
+    // character distance LOD (zoomed scopes count as closer)
+    for (const a of this.actors) {
+      if (!a.model.lowMeshes) continue;
+      const rp = a.model.root.position;
+      let d = Infinity;
+      for (const lp of this.locals) d = Math.min(d, lp.camera.position.distanceTo(rp) * (lp.camera.fov / 80));
+      a.model.updateLOD(d);
+    }
     this.audio.setListeners(this.locals.map((lp) => {
       const p = lp.camera.position;
       return { x: p.x, y: p.y, z: p.z, yaw: lp.actor.yaw };
@@ -936,6 +952,9 @@ export class Game {
   dispose() {
     for (const lp of this.locals) lp.dispose();
     this.env.dispose();
+    this.lightSlots?.dispose();
+    this.renderer.setShadowCache(null);
+    this.renderer.setPrepass(null);
     this.scene.traverse((o) => {
       if (o.geometry && !o.geometry.userData?.shared) o.geometry.dispose?.();
     });

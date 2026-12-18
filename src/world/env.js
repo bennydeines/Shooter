@@ -98,7 +98,9 @@ export function createSkyDome(p) {
   });
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), mat);
   mesh.frustumCulled = false;
-  mesh.renderOrder = -1000;
+  // drawn after all opaque geometry (at depth 1.0), so early-z skips the fbm clouds wherever
+  // the world covers the sky
+  mesh.renderOrder = 1000;
   mesh.name = 'sky';
   return mesh;
 }

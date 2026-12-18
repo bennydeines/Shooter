@@ -51,7 +51,6 @@ export class MapBuilder {
     this.dynamic = [];
     this.navHints = [];
     this.rng = mulberry32(seed);
-    this.lightBudget = 10;
   }
 
   rand(a = 0, b = 1) {
@@ -203,15 +202,11 @@ export class MapBuilder {
     return obj;
   }
 
+  /** Register a point-light source; real lights are assigned per frame by LightSlots. */
   light(x, y, z, color, intensity = 30, distance = 18, o = {}) {
-    if (this.lights.length >= this.lightBudget) return null;
-    const l = new THREE.PointLight(color, intensity, distance, 2);
-    l.position.set(x, y, z);
-    l.userData.flicker = o.flicker || 0;
-    l.userData.base = intensity;
-    this.root.add(l);
-    this.lights.push(l);
-    return l;
+    const s = { x, y, z, color, intensity, distance, flicker: o.flicker || 0 };
+    this.lights.push(s);
+    return s;
   }
 
   // ------------------------------------------------------------------------------------------
@@ -435,6 +430,7 @@ export class MapBuilder {
     im.receiveShadow = true;
     im.instanceMatrix.needsUpdate = true;
     im.computeBoundingSphere();
+    im.userData.staticShadow = true;
     this.root.add(im);
     return im;
   }

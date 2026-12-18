@@ -83,6 +83,7 @@ export class StaticBatch {
       mesh.receiveShadow = b.receiveShadow;
       mesh.matrixAutoUpdate = false;
       mesh.updateMatrix();
+      mesh.userData.staticShadow = true;
       parent.add(mesh);
       meshes.push(mesh);
       for (const g of b.geos) g.dispose();

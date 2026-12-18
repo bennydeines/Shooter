@@ -9,10 +9,11 @@ import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { FXAAPass } from 'three/addons/postprocessing/FXAAPass.js';
 
 export const QUALITY = {
-  low: { label: 'Niedrig', pixelRatio: 0.75, shadows: false, shadowSize: 1024, bloom: false, aa: 'fxaa', particles: 0.35, lights: 3 },
-  medium: { label: 'Mittel', pixelRatio: 1.0, shadows: true, shadowSize: 2048, bloom: true, aa: 'fxaa', particles: 0.65, lights: 6 },
-  high: { label: 'Hoch', pixelRatio: 1.25, shadows: true, shadowSize: 4096, bloom: true, aa: 'smaa', particles: 1, lights: 10 },
-  ultra: { label: 'Ultra', pixelRatio: 2.0, shadows: true, shadowSize: 4096, bloom: true, aa: 'smaa', particles: 1.3, lights: 12 },
+  // lights = point-light slots for map lights, fxLights = pooled lights for muzzle flashes/explosions
+  low: { label: 'Niedrig', pixelRatio: 0.75, shadows: false, shadowSize: 1024, bloom: false, aa: 'fxaa', particles: 0.35, lights: 2, fxLights: 1 },
+  medium: { label: 'Mittel', pixelRatio: 1.0, shadows: true, shadowSize: 2048, bloom: true, aa: 'fxaa', particles: 0.65, lights: 4, fxLights: 2 },
+  high: { label: 'Hoch', pixelRatio: 1.25, shadows: true, shadowSize: 4096, bloom: true, aa: 'smaa', particles: 1, lights: 6, fxLights: 3 },
+  ultra: { label: 'Ultra', pixelRatio: 2.0, shadows: true, shadowSize: 4096, bloom: true, aa: 'smaa', particles: 1.3, lights: 8, fxLights: 4 },
 };
 
 class MultiViewPass extends Pass {
@@ -56,6 +57,8 @@ export class Renderer {
     this.bloomParams = { strength: 0.8, radius: 0.5, threshold: 0.85 };
     this._size = new THREE.Vector2();
     this.split2 = 'h';
+    this.prepass = null;
+    this.usePrepass = true;
     // tiny all-layer camera used to refresh the shadow map once per frame, so every caster
     // (including bodies hidden from their own first-person view) casts shadows in all views
     this.shadowCam = new THREE.PerspectiveCamera(1, 1, 0.001, 0.002);
@@ -151,6 +154,130 @@ export class Renderer {
     this.onLayout?.(this.views);
   }
 
+  // ------------------------------------------------------------------------------------------
+  // Static shadow cache: casters flagged userData.staticShadow (the merged map geometry) are drawn
+  // into the sun's shadow map once and the depth is kept in a side buffer. Every frame the shadow
+  // pass starts by blitting that depth back (from a tiny "restore" mesh that is traversed first)
+  // and then only renders the dynamic casters (characters, pickups, props) on top.
+  // ------------------------------------------------------------------------------------------
+
+  setShadowCache(light, scene = this.scene) {
+    const old = this.shadowCache;
+    if (old) {
+      old.restore.removeFromParent();
+      old.restore.geometry.dispose();
+      old.restore.material.dispose();
+      old.rt?.dispose();
+      for (const o of old.statics) o.castShadow = true;
+      this.shadowCache = null;
+    }
+    if (!light || !light.castShadow || !scene) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
+    const restore = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
+    restore.name = 'shadowRestore';
+    restore.frustumCulled = false;
+    restore.castShadow = true;
+    restore.layers.set(31); // only the all-layer shadow camera sees it
+    const sc = { light, restore, rt: null, statics: [], dirty: true };
+    restore.onBeforeShadow = () => {
+      const map = light.shadow.map;
+      if (sc.dirty || !sc.rt || !map || map.width !== sc.rt.width || map.height !== sc.rt.height) {
+        sc.dirty = true;
+        return;
+      }
+      this._blitDepth(sc.rt, map);
+    };
+    // must be the first caster the shadow pass visits
+    scene.add(restore);
+    scene.children.splice(scene.children.indexOf(restore), 1);
+    scene.children.unshift(restore);
+    this.shadowCache = sc;
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Depth pre-pass for the static map geometry: proxies share the merged geometries and only
+  // write depth, so the expensive PBR shading later runs once per pixel instead of once per layer
+  // of overdraw (early-z). Pushed back slightly with polygon offset to avoid z-fighting.
+  // ------------------------------------------------------------------------------------------
+
+  setPrepass(meshes) {
+    if (this.prepass) {
+      for (const m of this.prepass.mats.values()) m.dispose();
+      this.prepass = null;
+    }
+    if (!meshes || !meshes.length) return;
+    const scene = new THREE.Scene();
+    scene.matrixWorldAutoUpdate = false;
+    const mats = new Map();
+    const matFor = (side) => {
+      if (!mats.has(side)) mats.set(side, new THREE.MeshBasicMaterial({ colorWrite: false, side, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 }));
+      return mats.get(side);
+    };
+    for (const src of meshes) {
+      const m = src.material;
+      if (Array.isArray(m) || m.transparent || m.opacity < 1 || m.alphaTest > 0 || m.colorWrite === false || m.depthWrite === false || m.isShaderMaterial) continue;
+      const proxy = src.isInstancedMesh ? new THREE.InstancedMesh(src.geometry, matFor(m.side), src.count) : new THREE.Mesh(src.geometry, matFor(m.side));
+      if (src.isInstancedMesh) {
+        proxy.instanceMatrix = src.instanceMatrix;
+        proxy.boundingSphere = src.boundingSphere;
+      }
+      src.updateWorldMatrix(true, false);
+      proxy.matrixAutoUpdate = false;
+      proxy.matrix.copy(src.matrixWorld);
+      proxy.matrixWorld.copy(src.matrixWorld);
+      proxy.frustumCulled = src.frustumCulled;
+      scene.add(proxy);
+    }
+    this.prepass = { scene, mats };
+  }
+
+  _blitDepth(src, dst) {
+    const r = this.r;
+    const gl = r.getContext();
+    const P = r.properties;
+    const sf = P.get(src).__webglFramebuffer;
+    const df = P.get(dst).__webglFramebuffer;
+    if (!sf || !df) return false;
+    r.state.bindFramebuffer(gl.READ_FRAMEBUFFER, sf);
+    r.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, df);
+    gl.blitFramebuffer(0, 0, src.width, src.height, 0, 0, dst.width, dst.height, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    r.state.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    return true;
+  }
+
+  _bakeShadowCache(renderer, scene) {
+    const sc = this.shadowCache;
+    for (const o of sc.statics) o.castShadow = true;
+    sc.statics.length = 0;
+    const toggled = [];
+    scene.traverse((o) => {
+      if (!o.castShadow) return;
+      if (o.userData.staticShadow) sc.statics.push(o);
+      else {
+        o.castShadow = false;
+        toggled.push(o);
+      }
+    });
+    renderer.shadowMap.needsUpdate = true;
+    renderer.render(scene, this.shadowCam);
+    for (const o of toggled) o.castShadow = true;
+    const map = sc.light.shadow.map;
+    if (!map) return;
+    if (!sc.rt || sc.rt.width !== map.width || sc.rt.height !== map.height) {
+      sc.rt?.dispose();
+      const rt = new THREE.WebGLRenderTarget(map.width, map.height, { format: THREE.RedFormat, type: THREE.UnsignedByteType, generateMipmaps: false });
+      rt.depthTexture = new THREE.DepthTexture(map.width, map.height, map.depthTexture.type);
+      rt.depthTexture.format = map.depthTexture.format;
+      renderer.initRenderTarget(rt);
+      sc.rt = rt;
+    }
+    if (this._blitDepth(map, sc.rt)) {
+      for (const o of sc.statics) o.castShadow = false;
+      sc.dirty = false;
+    }
+  }
+
   drawViews(renderer, rt) {
     const scene = this.scene;
     renderer.setRenderTarget(rt);
@@ -172,6 +299,8 @@ export class Renderer {
         renderer.setScissor(0, 0, 1, 1);
         renderer.setScissorTest(true);
       }
+      if (this.shadowCache?.dirty) this._bakeShadowCache(renderer, scene);
+      renderer.shadowMap.needsUpdate = true;
       renderer.render(scene, this.shadowCam);
     }
     for (const v of this.views) {
@@ -191,6 +320,7 @@ export class Renderer {
         renderer.setScissorTest(true);
       }
       v.beforeRender?.(v);
+      if (this.prepass && this.usePrepass) renderer.render(this.prepass.scene, v.camera);
       renderer.render(scene, v.camera);
       if (v.vmScene) {
         renderer.clearDepth();

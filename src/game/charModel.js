@@ -75,9 +75,19 @@ let DETAIL = 'high';
 let SEGM = 1;
 const sg = (n, min = 4) => Math.max(min, Math.round(n * SEGM));
 
+// distance LOD: with 'high' detail each model also gets the low meshes (same skeleton); far away
+// characters show the low set, and the low set alone always draws the shadow (shadow-only layer)
+export const SHADOW_ONLY_LAYER = 30;
+let LOD = true;
+const LOD_FAR = 16; // metres from the nearest view camera beyond which the low meshes are shown
+
 /** Chooses the mesh detail for characters created from now on (low for weak GPUs / 3-4 player split). */
 export function setCharacterDetail(level) {
   DETAIL = level === 'low' ? 'low' : 'high';
+}
+
+export function setCharacterLOD(on) {
+  LOD = !!on;
 }
 
 /** Tapered, slightly muscular limb hanging from y=0 down to y=-len. */
@@ -140,6 +150,30 @@ function tor(R, r, seg = 24, rs = 6) {
 
 const FRONT = Math.PI;
 
+/** Merged per-material skinned geometry for a character at a detail level (built once, then cached). */
+function bakeCharacterGeometry(charDef, detail) {
+  const key = charDef.id + '_' + detail;
+  let set = GEO_CACHE.get(key);
+  if (set) return set;
+  const t = Object.create(CharacterModel.prototype);
+  t.def = charDef;
+  t.bulk = charDef.build.bulk;
+  t.root = new THREE.Group();
+  t.bones = [];
+  t.parts = [];
+  DRY = false;
+  SEGM = detail === 'low' ? 0.5 : 1;
+  try {
+    t._build(charDef.build);
+  } finally {
+    SEGM = 1;
+  }
+  t.root.updateMatrixWorld(true);
+  set = t._mergeParts();
+  GEO_CACHE.set(key, set);
+  return set;
+}
+
 export class CharacterModel {
   constructor(charDef, skin, teamColor = null, scale = 1) {
     this.def = charDef;
@@ -155,17 +189,16 @@ export class CharacterModel {
     this.deathT = -1;
     this.bones = [];
     this.parts = [];
-    this.cacheKey = charDef.id + '_' + DETAIL;
-    const cached = GEO_CACHE.get(this.cacheKey);
-    DRY = !!cached;
-    SEGM = DETAIL === 'low' ? 0.5 : 1;
+    this.detail = DETAIL;
+    this.lodLevel = 0;
+    // geometry lives in GEO_CACHE (baked once per character and detail); here only the bones are built
+    DRY = true;
     try {
       this._build(B);
     } finally {
       DRY = false;
-      SEGM = 1;
     }
-    this._finalize(cached);
+    this._finalize();
     this.weapon = null;
   }
 
@@ -189,25 +222,51 @@ export class CharacterModel {
     this.parts.push({ geo, mat, bone, m });
   }
 
-  _finalize(cached) {
+  _finalize() {
     // bind pose world matrices relative to the root
     this.root.updateMatrixWorld(true);
     this.skeleton = new THREE.Skeleton(this.bones);
-    if (!cached) {
-      cached = this._mergeParts();
-      GEO_CACHE.set(this.cacheKey, cached);
+    this.meshes = this._skinned(bakeCharacterGeometry(this.def, this.detail), true);
+    this.lowMeshes = null;
+    if (this.detail === 'high' && LOD) {
+      // low set: shadow-only until the character is far enough to show it instead of the high set
+      this.lowMeshes = this._skinned(bakeCharacterGeometry(this.def, 'low'), true);
+      for (const m of this.meshes) m.castShadow = false;
+      for (const m of this.lowMeshes) {
+        m.layers.set(SHADOW_ONLY_LAYER);
+        m.userData.lod = true;
+      }
     }
-    for (const [mat, geo] of cached) {
+    this.parts = null;
+  }
+
+  _skinned(set, shadow) {
+    const out = [];
+    for (const [mat, geo] of set) {
       const mesh = new THREE.SkinnedMesh(geo, this.mats[mat]);
-      mesh.castShadow = mat !== 'accent';
+      mesh.castShadow = shadow && mat !== 'accent';
       mesh.receiveShadow = true;
       mesh.userData.matKey = mat;
       mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.6);
       this.root.add(mesh);
       mesh.bind(this.skeleton); // bind matrix = root's bind-time world matrix
-      this.meshes.push(mesh);
+      out.push(mesh);
     }
-    this.parts = null;
+    return out;
+  }
+
+  /** Distance LOD: 0 = high meshes visible, 1 = low meshes visible. dist = to nearest view camera. */
+  updateLOD(dist) {
+    if (!this.lowMeshes) return;
+    const lvl = this.lodLevel ? (dist < LOD_FAR - 2 ? 0 : 1) : dist > LOD_FAR ? 1 : 0;
+    if (lvl === this.lodLevel) return;
+    this.lodLevel = lvl;
+    const mask = this.root.layers.mask;
+    for (const m of this.meshes) m.visible = lvl === 0;
+    for (const m of this.lowMeshes) {
+      if (lvl === 1) m.layers.mask = mask;
+      else m.layers.set(SHADOW_ONLY_LAYER);
+    }
   }
 
   /** Bakes all queued parts into one rigidly skinned geometry per material. */
@@ -539,17 +598,20 @@ export class CharacterModel {
   }
 
   setLayer(layer) {
-    this.root.traverse((o) => o.layers.set(layer));
+    this.root.traverse((o) => {
+      if (o.userData.lod && this.lodLevel === 0) o.layers.set(SHADOW_ONLY_LAYER);
+      else o.layers.set(layer);
+    });
   }
 
   setCloak(on) {
     if (this.cloaked === on) return;
     this.cloaked = on;
     const cm = getCloakMat();
-    for (const m of this.meshes) {
-      m.material = on ? cm : this.mats[m.userData.matKey];
-      m.castShadow = !on;
-    }
+    const shadowSet = this.lowMeshes || this.meshes;
+    for (const m of this.meshes) m.material = on ? cm : this.mats[m.userData.matKey];
+    if (this.lowMeshes) for (const m of this.lowMeshes) m.material = on ? cm : this.mats[m.userData.matKey];
+    for (const m of shadowSet) m.castShadow = !on && m.userData.matKey !== 'accent';
     if (this.weapon) this.weapon.visible = !on;
   }
 

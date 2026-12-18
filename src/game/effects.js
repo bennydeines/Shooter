@@ -212,7 +212,8 @@ export class Effects {
     }
     // pooled lights
     this.lights = [];
-    const nl = quality.lights >= 6 ? 4 : 2;
+    const nl = quality.fxLights ?? 2;
+    this.viewPos = null;
     for (let i = 0; i < nl; i++) {
       const l = new THREE.PointLight(0xffaa55, 0, 12, 2);
       scene.add(l);
@@ -253,6 +254,12 @@ export class Effects {
   }
 
   light(pos, color, intensity, dur, dist = 12) {
+    // skip lights too far from every view to matter (keeps slots free for nearby flashes)
+    if (this.viewPos && this.viewPos.length) {
+      let d = Infinity;
+      for (const p of this.viewPos) d = Math.min(d, p.distanceToSquared(pos));
+      if (d > dist * dist * 4) return;
+    }
     let best = this.lights[0];
     for (const l of this.lights) if (l.life <= 0 || l.life < best.life) best = l;
     if (!best) return;
