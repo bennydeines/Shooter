@@ -135,6 +135,7 @@ export class Menu {
     this.screen = name;
     this.items = [];
     this.backFn = null;
+    this.onNav = null;
     this['scr_' + name](...args);
     this.root.style.display = 'block';
   }
@@ -153,9 +154,13 @@ export class Menu {
     const m = inp.menu(dt);
     if (m.device && m.device !== 'kbm') this.app.audio.init();
     const it = this.items[this.focus];
-    if (m.dir === 'up') this.setFocus(this.focus - 1);
-    else if (m.dir === 'down') this.setFocus(this.focus + 1);
-    else if (m.dir === 'left' && it) {
+    if (m.dir === 'up') {
+      this.setFocus(this.focus - 1);
+      this.onNav?.();
+    } else if (m.dir === 'down') {
+      this.setFocus(this.focus + 1);
+      this.onNav?.();
+    } else if (m.dir === 'left' && it) {
       if (it.left) {
         it.left();
         this.app.audio.ui('ui');
@@ -168,7 +173,8 @@ export class Menu {
     }
     if (m.ok && it) {
       this.app.audio.ui('uiOk');
-      if (it.ok) it.ok();
+      if (this.screen === 'select' && this.focus < this.items.length - 1) this.items[this.items.length - 1].ok();
+      else if (it.ok) it.ok();
       else if (it.right) it.right();
     }
     if ((m.back || (m.start && this.screen === 'pause')) && this.backFn) {
@@ -176,7 +182,6 @@ export class Menu {
       this.backFn();
     }
     if (this.screen === 'gallery') this.updateGallery(m);
-    this.tick?.(dt);
   }
 
   optRow(label, getVal, left, right, extra = '') {
@@ -623,6 +628,101 @@ export class Menu {
     this.renderGallery();
   }
 
+  // ------------------------------------------------------------------------------------------
+  // Operator select (before a solo match)
+  // ------------------------------------------------------------------------------------------
+
+  scr_select(cfg) {
+    this.app.showroom.layout('gallery');
+    const pl = cfg.players[0];
+    const prof = profile.players[0] || (profile.players[0] = {});
+    let idx = Math.max(0, CHARACTERS.findIndex((c) => c.id === pl.char));
+    let skin = this.skinUnlocked(pl.skin || 0) ? pl.skin || 0 : 0;
+    const N = CHARACTERS.length;
+    const mapName = cfg.map === 'random' ? 'Zufallskarte' : MAPS.find((m) => m.id === cfg.map)?.name || '';
+    const s = div('scr gallery select');
+    s.style.background = 'linear-gradient(90deg, rgba(3,5,9,0.92) 0%, rgba(3,5,9,0.35) 30%, rgba(3,5,9,0) 58%, rgba(3,5,9,0.85) 100%)';
+    s.appendChild(div('', `<div class="scr-title"><small>${esc(MODES[cfg.mode].name.toUpperCase())} · ${esc(mapName.toUpperCase())}</small>OPERATOR WÄHLEN</div>`));
+    const body = div('gal-body');
+    const list = div('gal-list sel-list');
+    const mid = div('');
+    const right = div('sel-right');
+    const info = div('gal-info panel');
+    right.appendChild(info);
+    body.append(list, mid, right);
+    s.appendChild(body);
+    const pad = this.app.input.lastDevice !== 'kbm';
+    s.appendChild(this.hintBar([['↑↓', '↑↓', 'Operator'], ['←→', '←→', 'Skin'], ['Enter / Doppelklick', 'A', 'Spiel starten'], ['Esc', 'B', 'Zurück']]));
+    this.root.appendChild(s);
+    const start = () => {
+      const c = CHARACTERS[idx];
+      if (!this.skinUnlocked(skin)) skin = 0;
+      // keep a custom loadout when the operator stays the same, else use the operator's weapons
+      const same = pl.char === c.id;
+      const prim = same && pl.primary ? pl.primary : same && prof.char === c.id && prof.primary ? prof.primary : c.primary;
+      const sec = same && pl.secondary ? pl.secondary : same && prof.char === c.id && prof.secondary ? prof.secondary : c.secondary;
+      Object.assign(pl, { char: c.id, skin, primary: prim, secondary: sec });
+      if (prof.char !== c.id) {
+        delete prof.primary;
+        delete prof.secondary;
+      }
+      prof.char = c.id;
+      prof.skin = skin;
+      save();
+      this.onNav = null;
+      this.app.startMatch(cfg);
+    };
+    const render = () => {
+      const c = CHARACTERS[idx];
+      const unlocked = this.skinUnlocked(skin);
+      this.app.showroom.setSlot(0, c, c.skins[unlocked ? skin : 0], c.primary);
+      info.innerHTML = `<div class="slot-role">${esc(c.role)}</div><div class="slot-name">${esc(c.name)}</div><div style="color:#c8d0d8">${esc(c.desc)}</div>
+        ${kitHtml(c, pad)}
+        <div class="abil-line"><b>Ausrüstung</b><br>${esc(WEAPONS[c.primary].name)} · ${esc(WEAPONS[c.secondary].name)} · ${esc(WEAPONS[c.melee].name)}</div>
+        <div class="skins">${c.skins.map((x, i) => `<span class="skin${i === skin ? ' on' : ''}${this.skinUnlocked(i) ? '' : ' locked'}" data-skin="${i}">${esc(x.name)}${this.skinUnlocked(i) ? '' : ` · Lvl ${SKIN_UNLOCKS[i]}`}</span>`).join('')}</div>
+        ${unlocked ? '' : `<div style="color:var(--warn);font-weight:700">Skin ab Level ${SKIN_UNLOCKS[skin]} – im Spiel wird der Standard-Skin genutzt</div>`}`;
+      list.querySelectorAll('.gal-item').forEach((e, i) => e.classList.toggle('sel', i === idx));
+    };
+    const pick = (i) => {
+      if (i === idx) return;
+      idx = i;
+      skin = 0;
+      const want = prof.char === CHARACTERS[i].id ? prof.skin || 0 : 0;
+      if (this.skinUnlocked(want)) skin = want;
+      render();
+    };
+    const cycleSkin = (d) => {
+      skin = (skin + d + 5) % 5;
+      render();
+    };
+    info.addEventListener('click', (e) => {
+      const el = e.target.closest('[data-skin]');
+      if (el) {
+        skin = +el.dataset.skin;
+        render();
+      }
+    });
+    const items = CHARACTERS.map((c, i) => {
+      const el = div('gal-item', `<b>${esc(c.name)}</b><span>${esc(c.role)}</span><i class="sel-ics">${c.kit.map((k) => `<span>${ICONS[k.id] || ''}</span>`).join('')}</i>`);
+      list.appendChild(el);
+      el.addEventListener('dblclick', start);
+      // mouse: first click selects, second click on the selected operator starts
+      return { el, ok: () => (idx === i ? start() : pick(i)), left: () => cycleSkin(-1), right: () => cycleSkin(1) };
+    });
+    const go = this.button('Spiel starten', start, 'primary sel-go');
+    go.left = () => cycleSkin(-1);
+    go.right = () => cycleSkin(1);
+    right.appendChild(go.el);
+    items.push(go);
+    this.setItems(items, idx);
+    // keyboard / controller: the focused operator is the selection; Enter / A starts
+    this.onNav = () => {
+      if (this.focus < N) pick(this.focus);
+    };
+    this.backFn = () => this.show('main');
+    render();
+  }
+
   cycleGallerySkin(d) {
     this.gallerySkin = (this.gallerySkin + d + 5) % 5;
     this.renderGallery();
@@ -780,7 +880,12 @@ export class Menu {
     s.appendChild(board);
     s.appendChild(div('res-xp', `<span>+<b>${res.xp}</b> XP</span><span>Level <b>${res.level}</b></span>${res.unlock ? `<span style="color:var(--warn)">Neu freigeschaltet: <b>${esc(res.unlock)}</b></span>` : ''}`));
     const btns = div('res-btns');
-    const items = [this.button('Revanche', () => this.app.restartMatch(), 'primary'), this.button('Lobby', () => this.app.quitToMenu('lobby')), this.button('Hauptmenü', () => this.app.quitToMenu())];
+    const solo = game.locals.length === 1;
+    const items = [
+      this.button('Revanche', () => this.app.restartMatch(), 'primary'),
+      solo ? this.button('Operator wechseln', () => this.app.quitToMenu('select')) : this.button('Lobby', () => this.app.quitToMenu('lobby')),
+      this.button('Hauptmenü', () => this.app.quitToMenu()),
+    ];
     items.forEach((it) => {
       it.row = true;
       btns.appendChild(it.el);

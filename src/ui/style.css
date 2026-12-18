@@ -430,3 +430,15 @@ canvas#game { position: fixed; inset: 0; display: block; outline: none; }
 .kit.compact { gap: 3px; margin: 6px 0; }
 .kit.compact .kit-ab { align-items: center; font-size: 0.74em; }
 .kit.compact .kit-ic { width: 1.25em; height: 1.25em; }
+
+/* operator select before a match */
+.sel-list .gal-item { display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto; column-gap: 10px; }
+.sel-list .gal-item b, .sel-list .gal-item span:not(.sel-ics span) { grid-column: 1; }
+.sel-ics { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 4px; align-items: center; font-style: normal; opacity: 0.55; }
+.sel-ics span { width: 18px; height: 18px; color: #dfe5ea; display: block; }
+.sel-ics svg { width: 100%; height: 100%; }
+.sel-list .gal-item.sel { border-left-color: var(--acc); background: rgba(62, 240, 255, 0.16); }
+.sel-list .gal-item.sel .sel-ics, .sel-list .gal-item.focus .sel-ics { opacity: 1; }
+.sel-right { display: flex; flex-direction: column; gap: 10px; align-self: end; min-height: 0; }
+.sel-right .gal-info { align-self: stretch; }
+.sel-go { width: 100%; justify-content: center; font-size: 1.15em; padding: 14px 18px; }

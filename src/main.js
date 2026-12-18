@@ -146,7 +146,8 @@ class App {
       timeLimit: 600,
       players: [{ device: dev, char: ch.id, skin: p.skin || 0, primary: p.primary || ch.primary, secondary: p.secondary || ch.secondary, team: 0, name: 'Spieler 1' }],
     };
-    this.startMatch(cfg);
+    // pick the operator first
+    this.menu.show('select', cfg);
   }
 
   startMatch(cfg) {
@@ -207,6 +208,11 @@ class App {
   quitToMenu(screen = 'main') {
     this.input.exitLock();
     this.disposeGame();
+    if (screen === 'select' && this.lastCfg) {
+      this.showMenu('main');
+      this.menu.show('select', this.lastCfg);
+      return;
+    }
     this.showMenu(screen === 'lobby' ? 'lobby' : 'main');
   }
 
