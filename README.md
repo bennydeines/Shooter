@@ -1,8 +1,9 @@
 # VOLTSTRIKE
 
-Taktischer 3D-Arena-Shooter, der komplett im Browser läuft – ohne Installation, ohne Plugins.
-Das ganze Spiel ist **eine einzige HTML-Datei** (ca. 1,4 MB): Grafik, Texturen, Sounds und Musik
-werden beim Start prozedural erzeugt.
+Taktischer 3D-Arena-Shooter, der komplett im Browser läuft – ohne Installation, ohne Plugins –
+oder als Windows-Programm (EXE). Das ganze Spiel ist **eine einzige HTML-Datei** (ca. 6 MB):
+Modelle, Karten, Sounds und Musik werden beim Start prozedural erzeugt, dazu kommen echte
+Foto-Texturen (CC0) für Beton, Metall, Stein, Sand, Schnee, Holz & Co.
 
 - 5 Karten, 6 Spielmodi, 8 Operatoren mit eigenen Fähigkeiten und Skins
 - 19 Waffen: Pistolen, MPs, Sturm-/Präzisions-/Scharfschützengewehre, Schrotflinten, MG,
@@ -12,14 +13,21 @@ werden beim Start prozedural erzeugt.
 
 ## Spielen
 
-**Online:** Sobald GitHub Pages aktiv ist, läuft das Spiel unter
-`https://bennydeines.github.io/Shooter/`.
+**Online:** https://bennydeines.github.io/Shooter/
 
-**Offline:** `index.html` aus dem Build (siehe unten oder Artefakt *voltstrike* im Actions-Lauf)
+**Windows-Programm (EXE):** unter [Releases](https://github.com/bennydeines/Shooter/releases/latest)
+`VoltStrike.exe` herunterladen und starten – keine Installation nötig. Alternativ
+`VoltStrike-Windows.zip` entpacken und die `VoltStrike.exe` darin starten (startet schneller).
+Die EXE nutzt automatisch die dedizierte Grafikkarte (bei Laptops mit zwei GPUs) und startet im
+Vollbild (umschalten mit **F11** oder **Alt+Enter**). Da die Datei nicht signiert ist, kann Windows
+SmartScreen warnen: *Weitere Informationen* → *Trotzdem ausführen*.
+
+**Offline im Browser:** `index.html` aus dem Build (Artefakt *voltstrike* im Actions-Lauf)
 herunterladen und per Doppelklick im Browser öffnen. Es wird keine Internetverbindung gebraucht.
 
-Empfohlen: aktueller Chrome, Edge oder Firefox. In den Einstellungen gibt es Grafik-Stufen
-(Niedrig bis Ultra) und eine Auflösungsskalierung für schwächere Rechner.
+Empfohlen: aktueller Chrome, Edge oder Firefox. Die Grafikstufe wird automatisch passend zur
+Grafikkarte gewählt (in den Einstellungen änderbar: Niedrig bis Ultra). Eine dynamische
+Auflösung hält die Bildrate auf schwächeren Laptops stabil.
 
 ## Steuerung
 
@@ -100,13 +108,40 @@ npm run build
 `npm run build` erzeugt `dist/index.html` – die komplette, eigenständige Spieldatei.
 
 Technik: [three.js](https://threejs.org/) (WebGL, PBR-Materialien, Schatten, Bloom, Tone-Mapping, SMAA),
-Vite mit `vite-plugin-singlefile`. Alle Modelle, Texturen und Karten werden im Code erzeugt,
+Vite mit `vite-plugin-singlefile`. Alle Modelle und Karten werden im Code erzeugt,
 Sound und Musik über die Web-Audio-API synthetisiert. Bots navigieren über ein automatisch aus
 der Kollisionswelt erzeugtes Navigationsgitter (A*).
+
+Performance: statische Kartengeometrie wird zu wenigen Meshes zusammengefasst, per
+Tiefen-Vorpass gezeichnet (kein Overdraw bei teurer Beleuchtung) und nur einmal in die
+Shadow-Map gerendert (pro Frame werden nur Figuren neu geschattet). Punktlichter laufen über
+feste Licht-Slots, Figuren haben eine Distanz-Detailstufe, die Auflösung passt sich der
+Bildrate an.
+
+Foto-Texturen: [Poly Haven](https://polyhaven.com/) (CC0), auf 1K/WebP verkleinert in
+`src/assets/tex/`.
+
+### Windows-EXE bauen
+
+Die Desktop-Version liegt in `electron/` (Electron + electron-builder) und lädt die gebaute
+`dist/index.html`:
+
+```bash
+npm run build && mkdir -p electron/app && cp dist/index.html electron/app/
+```
+
+```bash
+cd electron && npm install && npm run dist
+```
+
+Ergebnis: `electron/release/VoltStrike.exe` (portabel) und `VoltStrike-Windows.zip`.
+Funktioniert auch unter Linux ohne Wine.
 
 ## Veröffentlichung (GitHub Pages)
 
 Der Workflow `.github/workflows/pages.yml` baut das Spiel bei jedem Push (jeder Branch) und
 veröffentlicht es bei Pushes auf `main` auf GitHub Pages. Einmalig nötig: im Repository unter
 *Settings → Pages → Build and deployment → Source* die Option **GitHub Actions** wählen.
-Die gebaute Datei steht außerdem bei jedem Lauf als Artefakt *voltstrike* zum Download bereit.
+Die gebaute Datei steht außerdem bei jedem Lauf als Artefakt *voltstrike* zum Download bereit,
+die Windows-Version als Artefakt *VoltStrike-Windows*. Bei Pushes auf `main` wird die EXE
+zusätzlich als GitHub-Release veröffentlicht.

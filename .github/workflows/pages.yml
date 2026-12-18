@@ -1,4 +1,4 @@
-name: Build & Deploy (GitHub Pages)
+name: Build & Deploy (GitHub Pages + Windows-EXE)
 
 on:
   push:
@@ -46,3 +46,52 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  # Windows desktop build (Electron, portable EXE + ZIP). Built on Linux: electron-builder
+  # packs and edits the Windows executable without Wine. On main it is published as a release.
+  exe:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: voltstrike
+          path: electron/app
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: electron/package-lock.json
+      - run: npm ci
+        working-directory: electron
+      - run: npx electron-builder --win portable zip --x64 --publish never
+        working-directory: electron
+      - name: Windows-Version bereitstellen
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoltStrike-Windows
+          retention-days: 30
+          compression-level: 0
+          path: |
+            electron/release/VoltStrike.exe
+            electron/release/VoltStrike-Windows.zip
+      - name: Release veröffentlichen
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v1.${{ github.run_number }}" \
+            electron/release/VoltStrike.exe electron/release/VoltStrike-Windows.zip \
+            --target "${{ github.sha }}" \
+            --title "VoltStrike (Build ${{ github.run_number }})" \
+            --latest \
+            --notes "Windows-Version von VoltStrike.
+
+          - **VoltStrike.exe** – portable Einzeldatei: herunterladen und starten, keine Installation.
+          - **VoltStrike-Windows.zip** – entpacken und VoltStrike.exe im Ordner starten (startet schneller).
+
+          Die Datei ist nicht signiert: Wenn Windows SmartScreen warnt, auf *Weitere Informationen* → *Trotzdem ausführen* klicken.
+          Browser-Version: https://bennydeines.github.io/Shooter/"

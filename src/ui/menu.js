@@ -40,6 +40,20 @@ function div(cls, html) {
   return d;
 }
 
+// fullscreen: desktop build (Electron window) or the browser Fullscreen API
+function isFullscreen() {
+  const d = window.voltstrikeDesktop;
+  if (d) return d.isFullscreen();
+  return !!document.fullscreenElement;
+}
+
+function toggleFullscreen() {
+  const d = window.voltstrikeDesktop;
+  if (d) return d.setFullscreen(!d.isFullscreen());
+  if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  else document.documentElement.requestFullscreen?.().catch(() => {});
+}
+
 export class Menu {
   constructor(app, root) {
     this.app = app;
@@ -208,6 +222,7 @@ export class Menu {
       this.button('Einstellungen', () => this.show('settings', 'main')),
       this.button('Steuerung', () => this.show('controls', 'main')),
     ];
+    if (window.voltstrikeDesktop) items.push(this.button('Beenden', () => window.voltstrikeDesktop.quit()));
     for (const it of items) list.appendChild(it.el);
     col.appendChild(list);
     s.appendChild(col);
@@ -651,6 +666,7 @@ export class Menu {
     add(c1, 'Bildschirmwackeln', () => slider(st.shake, 0, 1.5), num('shake', 0, 1.5, 0.25));
     add(c1, '2-Spieler-Teilung', () => (st.split2 === 'h' ? 'Oben / Unten' : 'Nebeneinander'), [() => (st.split2 = st.split2 === 'h' ? 'v' : 'h'), () => (st.split2 = st.split2 === 'h' ? 'v' : 'h')]);
     add(c1, 'FPS anzeigen', () => (st.showFps ? 'An' : 'Aus'), onOff('showFps'));
+    add(c1, 'Vollbild', () => (isFullscreen() ? 'An' : 'Aus'), [toggleFullscreen, toggleFullscreen]);
     c1.appendChild(div('opt-sep', 'AUDIO'));
     add(c1, 'Effekte', () => slider(st.sfx, 0, 1), num('sfx', 0, 1, 0.05));
     add(c1, 'Musik', () => slider(st.music, 0, 1), num('music', 0, 1, 0.05));

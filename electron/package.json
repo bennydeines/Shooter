@@ -1,0 +1,58 @@
+{
+  "name": "voltstrike-desktop",
+  "productName": "VoltStrike",
+  "version": "1.0.0",
+  "description": "VoltStrike – 3D Arena Shooter (Desktop)",
+  "main": "main.cjs",
+  "author": "VoltStrike",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable zip --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.voltstrike.game",
+    "productName": "VoltStrike",
+    "copyright": "VoltStrike",
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "app/**",
+      "build/icon.png"
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "electronLanguages": [
+      "de",
+      "en-US"
+    ],
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "VoltStrike-Windows.${ext}"
+    },
+    "portable": {
+      "artifactName": "VoltStrike.exe"
+    }
+  }
+}

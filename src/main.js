@@ -80,7 +80,8 @@ class App {
       const n = name.toLowerCase();
       const mobile = /android|iphone|ipad|mobile/i.test(navigator.userAgent);
       if (/swiftshader|llvmpipe|software|basic render/.test(n)) q = 'low';
-      else if (mobile || /intel|mali|adreno|powervr|apple gpu/.test(n)) q = 'medium';
+      // integrated / entry-level laptop GPUs
+      else if (mobile || /intel|mali|adreno|powervr|apple gpu|geforce mx|radeon\(tm\) graphics|radeon graphics|radeon vega|radeon\(tm\) r\d|radeon \d{3}m/.test(n)) q = 'medium';
       else if (/rtx|radeon rx [67]|rx 7|rx 9|arc a7/.test(n)) q = 'ultra';
     } catch (e) {
       /* ignore */
