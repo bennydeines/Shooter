@@ -1,7 +1,9 @@
-// Procedural PBR texture generator. Every surface texture in the game is synthesized at load time,
-// so the whole game ships as code (no external image assets). Output: albedo, normal, roughness(+metal), emissive.
+// Procedural PBR texture generator for surfaces without a photographic set (sci-fi panels, lava,
+// hazard stripes, armor, fabric...). Photo sets (photoTextures.js) take precedence by name.
+// Output: albedo, normal, roughness(+metal), emissive.
 import * as THREE from 'three';
 import { TileNoise, clamp, lerp, smoothstep } from './noise.js';
+import { getPhotoSet } from './photoTextures.js';
 
 const N = new TileNoise(1337);
 const N2 = new TileNoise(4242);
@@ -554,7 +556,12 @@ const recipes = {
 
 const cache = new Map();
 
-export function getTextureSet(name) {
+/** photo=false forces the procedural version (e.g. small weapon parts with object-space UVs). */
+export function getTextureSet(name, photo = true) {
+  if (photo) {
+    const p = getPhotoSet(name);
+    if (p) return p;
+  }
   if (cache.has(name)) return cache.get(name);
   const r = recipes[name];
   if (!r) throw new Error('Unknown texture recipe ' + name);

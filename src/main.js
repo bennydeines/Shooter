@@ -12,6 +12,7 @@ import { Menu } from './ui/menu.js';
 import { Showroom } from './ui/showroom.js';
 import { Game } from './game/game.js';
 import { setCharacterDetail } from './game/charModel.js';
+import { preloadPhotoTextures, setPhotoAnisotropy } from './core/photoTextures.js';
 import { MAPS, mapById } from './world/maps/index.js';
 import { MODES } from './game/modes.js';
 import { settings, profile, save, levelFromXp } from './core/settings.js';
@@ -21,6 +22,7 @@ class App {
   constructor() {
     this.canvas = document.getElementById('game');
     this.renderer = new Renderer(this.canvas);
+    preloadPhotoTextures(); // decode in the background while the menu is up
     this.input = new InputManager(this.canvas);
     this.audio = audio;
     this.settings = settings;
@@ -101,6 +103,8 @@ class App {
     const n = this.game ? this.game.locals.length : 1;
     if (s.quality === 'auto' && n >= 3) q = q === 'ultra' ? 'high' : q === 'high' ? 'medium' : q;
     if (this.renderer.qualityName !== q) this.renderer.setQuality(q);
+    const maxAniso = this.renderer.r.capabilities.getMaxAnisotropy();
+    setPhotoAnisotropy(Math.min(maxAniso, { low: 2, medium: 4, high: 8, ultra: 16 }[q] || 4));
     this.renderer.split2 = s.split2;
     this.renderer.renderScale = s.renderScale * this.dynScale;
     this.renderer.resize();
@@ -151,8 +155,10 @@ class App {
     this.state = 'loading';
     this.menu.show('loading', cfg, mapDef);
     this.disposeGame();
-    // let the loading screen paint before the heavy build
-    setTimeout(() => {
+    // let the loading screen paint before the heavy build; photo textures must be decoded first
+    const texReady = Promise.race([preloadPhotoTextures(), new Promise((r) => setTimeout(r, 6000))]);
+    setTimeout(async () => {
+      await texReady;
       const gcfg = { ...cfg, map: mapId, timeLimit: MODES[cfg.mode].coop ? 0 : cfg.timeLimit };
       setCharacterDetail(this.characterDetail(cfg.players.length));
       const g = new Game(this, gcfg);

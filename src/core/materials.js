@@ -2,6 +2,7 @@
 // world-space UV projection in geom.js so texel density stays consistent on every surface.
 import * as THREE from 'three';
 import { getTextureSet } from './textures.js';
+import { applyMacroVariation } from './photoTextures.js';
 
 const lib = new Map();
 
@@ -10,6 +11,9 @@ function cloneTex(t) {
   c.needsUpdate = true;
   return c;
 }
+
+// ground-like photo sets get the stronger de-tiling treatment
+const DETILE = new Set(['sand', 'snow', 'grass', 'dirt', 'asphalt', 'rock']);
 
 function std(tex, params = {}, uvScale = 4) {
   const set = tex ? getTextureSet(tex) : null;
@@ -22,6 +26,7 @@ function std(tex, params = {}, uvScale = 4) {
     ...stripCustom(params),
   });
   m.userData.uvScale = uvScale;
+  if (set && set.photo) applyMacroVariation(m, params.macro ?? 0.2, DETILE.has(tex));
   return m;
 }
 
@@ -29,6 +34,7 @@ function stripCustom(p) {
   const o = { ...p };
   delete o.useMetalMap;
   delete o.emissiveFromMap;
+  delete o.macro;
   return o;
 }
 
@@ -38,14 +44,14 @@ const defs = {
   concreteWarm: () => std('concrete', { color: 0xc9b9a0, roughness: 1, metalness: 0 }, 4),
   metal: () => std('metal', { color: 0x9aa3ad, roughness: 1, metalness: 1, useMetalMap: true }, 3),
   metalDark: () => std('metal', { color: 0x3b4048, roughness: 1, metalness: 1, useMetalMap: true }, 3),
-  metalRust: () => std('container', { color: 0x7a6f66, roughness: 1, metalness: 1, useMetalMap: true }, 3),
+  metalRust: () => std('rust', { color: 0xffffff, roughness: 1, metalness: 1, useMetalMap: true }, 3),
   floorTiles: () => std('floorTiles', { color: 0x9098a8, roughness: 1, metalness: 0.7, normalScale: new THREE.Vector2(1, 1) }, 4),
   sand: () => std('sand', { color: 0xffffff, roughness: 1 }, 6),
   sandstone: () => std('sandstone', { color: 0xffffff, roughness: 1 }, 4),
   sandstoneDark: () => std('sandstone', { color: 0xb09078, roughness: 1 }, 4),
   brick: () => std('brick', { color: 0xffffff, roughness: 1 }, 4),
   brickDark: () => std('brick', { color: 0x6a6070, roughness: 1 }, 4),
-  snow: () => std('snow', { color: 0xffffff, roughness: 1 }, 6),
+  snow: () => { const m = std('snow', { color: 0xffffff, roughness: 1, macro: 0.12 }, 7); m.color.setScalar(1.12); return m; },
   ice: () => std('ice', { color: 0xffffff, roughness: 1, metalness: 0.1, transparent: false }, 5),
   rock: () => std('rock', { color: 0xffffff, roughness: 1 }, 6),
   rockDark: () => std('rock', { color: 0x5a5250, roughness: 1 }, 6),
@@ -53,7 +59,7 @@ const defs = {
   rockRed: () => std('rock', { color: 0xb86a48, roughness: 1 }, 7),
   rockSnow: () => std('rock', { color: 0x8c96a4, roughness: 1 }, 7),
   rockBasalt: () => std('rock', { color: 0x3a3436, roughness: 1 }, 6),
-  mossStone: () => std('mossStone', { color: 0xffffff, roughness: 1 }, 4),
+  mossStone: () => std('mossStone', { color: 0xffffff, roughness: 1 }, 5.5),
   wood: () => std('wood', { color: 0xffffff, roughness: 1 }, 2),
   woodDark: () => std('wood', { color: 0x806050, roughness: 1 }, 2),
   asphalt: () => std('asphalt', { color: 0xffffff, roughness: 1, metalness: 0.05 }, 10),
@@ -99,7 +105,7 @@ const defs = {
     m.userData.uvScale = 4;
     return m;
   },
-  bark: () => std('wood', { color: 0x7a6050, roughness: 1 }, 1.5),
+  bark: () => std('bark', { color: 0xffffff, roughness: 1 }, 1.5),
   cloth: (color = 0xb03030) => std('fabric', { color, roughness: 1, side: THREE.DoubleSide }, 2),
 };
 

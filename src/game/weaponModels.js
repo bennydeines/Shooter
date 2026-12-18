@@ -9,10 +9,10 @@ import { getTextureSet } from '../core/textures.js';
 let MATS = null;
 function mats() {
   if (MATS) return MATS;
-  const metal = getTextureSet('metal');
+  const metal = getTextureSet('metal', false);
   const carbon = getTextureSet('carbon');
   const rubber = getTextureSet('rubber');
-  const wood = getTextureSet('wood');
+  const wood = getTextureSet('wood', false);
   const mk = (p) => new THREE.MeshStandardMaterial(p);
   MATS = {
     gunmetal: mk({ color: 0x3a3e46, metalness: 1, roughness: 1, roughnessMap: metal.roughnessMap, normalMap: metal.normalMap, normalScale: new THREE.Vector2(0.4, 0.4) }),
