@@ -381,7 +381,7 @@ if (params.get('test')) {
   const app = window.app;
   const n = +(params.get('players') || 1);
   const players = [];
-  for (let i = 0; i < n; i++) players.push({ device: i === 0 ? 'kbm' : 'pad' + i, char: CHARACTERS[(i * 3) % 8].id, skin: 0, team: i % 2, name: `Spieler ${i + 1}` });
+  for (let i = 0; i < n; i++) players.push({ device: i === 0 ? 'kbm' : 'pad' + i, char: (i === 0 && params.get('char')) || CHARACTERS[(i * 3) % 8].id, skin: 0, team: i % 2, name: `Spieler ${i + 1}` });
   if (params.get('q')) settings.quality = params.get('q');
   app.startMatch({ mode: params.get('test'), map: params.get('map') || 'neon', bots: +(params.get('bots') ?? 5), botDifficulty: 'normal', scoreLimit: null, timeLimit: 600, players, skipCountdown: params.has('skip') });
 }

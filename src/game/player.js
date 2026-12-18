@@ -6,6 +6,7 @@ import { radialTexture } from '../core/textures.js';
 
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
+const _v3 = new THREE.Vector3();
 const _e = new THREE.Euler(0, 0, 0, 'YXZ');
 
 let flashTex = null;
@@ -242,7 +243,7 @@ export class LocalPlayer {
     let bestYaw = 0;
     let bestPitch = 0;
     for (const e of g.actors) {
-      if (!e.alive || !g.isEnemy(a, e) || e.cloak > 0) continue;
+      if (!e.alive || !g.isEnemy(a, e)) continue;
       const tx = e.pos.x;
       const ty = e.pos.y + 1.25 * e.modelScale * e.char.build.height;
       const tz = e.pos.z;
@@ -256,7 +257,7 @@ export class LocalPlayer {
       // cone grows a bit at close range so strafing targets are still caught
       const cone = (0.07 + 0.5 / (d + 3)) * (a.ads > 0.5 ? 1.25 : 1);
       if (ang > cone) continue;
-      if (!g.world.lineOfSight(eye.x, eye.y, eye.z, tx, ty, tz)) continue;
+      if (!g.losClear(eye, _v3.set(tx, ty, tz))) continue;
       const score = ang / cone + d * 0.004;
       if (score < bestScore) {
         bestScore = score;
@@ -386,7 +387,11 @@ export class LocalPlayer {
   }
 
   onAbility(id) {
-    if (id === 'heal') this.screenFlash('heal');
+    if (id === 'stim' || id === 'assault') this.screenFlash('heal');
+  }
+
+  onFlashed(dur) {
+    if (dur > 0.8) this.game.audio.play('ring', null, { vol: Math.min(0.5, dur * 0.18) });
   }
 
   medal(text, small = false) {
@@ -471,7 +476,7 @@ export class LocalPlayer {
     if (this.camY === null || Math.abs(eyeY - this.camY) > 1.2 || !a.body.onGround) this.camY = eyeY;
     else this.camY += (eyeY - this.camY) * Math.min(1, dt * 16);
     const hs = Math.hypot(a.vel.x, a.vel.z);
-    const moving = a.body.onGround && hs > 0.5 && a.sliding <= 0;
+    const moving = a.body.onGround && hs > 0.5 && a.dodgeT <= 0;
     this.bobAmt += ((moving ? Math.min(1, hs / 6) : 0) - this.bobAmt) * Math.min(1, dt * 8);
     this.bobPhase += dt * (moving ? 6 + hs * 0.9 : 0);
     const bobS = (this.settings.bob ?? 1) * this.bobAmt * (1 - a.ads * 0.85);
@@ -487,9 +492,19 @@ export class LocalPlayer {
     cam.position.addScaledVector(right, bobX);
     // roll from strafe + slide
     const side = (a.vel.x * right.x + a.vel.z * right.z) / 8;
-    const roll = -side * 0.035 * (this.settings.bob ?? 1) + (a.sliding > 0 ? 0.06 : 0);
+    const roll = -side * 0.035 * (this.settings.bob ?? 1);
     this.rollSm = (this.rollSm || 0) + (roll - (this.rollSm || 0)) * Math.min(1, dt * 8);
-    _e.set(a.aimPitch() + shy * 1.5, a.aimYaw() + shx * 1.5, this.rollSm + shx * 2, 'YXZ');
+    // concussion: slow, nauseous sway of the view
+    let cx = 0;
+    let cyw = 0;
+    let cr = 0;
+    if (a.concT > 0) {
+      const k = Math.min(1, a.concT / 1.5) * (this.settings.shake ?? 1);
+      cx = Math.sin(t * 1.7) * 0.035 * k;
+      cyw = Math.sin(t * 1.3 + 1) * 0.05 * k;
+      cr = Math.sin(t * 0.9) * 0.06 * k;
+    }
+    _e.set(a.aimPitch() + shy * 1.5 + cx, a.aimYaw() + shx * 1.5 + cyw, this.rollSm + shx * 2 + cr, 'YXZ');
     cam.quaternion.setFromEuler(_e);
 
     // ---- FOV
@@ -497,9 +512,7 @@ export class LocalPlayer {
     const def = w ? w.def : null;
     let fovMul = 1;
     if (def && def.adsFov) fovMul = THREE.MathUtils.lerp(1, def.adsFov, a.ads);
-    if (a.sprinting) fovMul *= 1.06;
-    if (a.sliding > 0) fovMul *= 1.05;
-    if (a.dashT > 0) fovMul *= 1.12;
+    if (a.dodgeT > 0) fovMul *= 1.08;
     const targetFov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(vfov / 2) * fovMul));
     this.fovCur += (targetFov - this.fovCur) * Math.min(1, dt * (a.ads > 0 && a.ads < 1 ? 30 : 10));
     if (Math.abs(cam.fov - this.fovCur) > 0.01) {
@@ -542,7 +555,7 @@ export class LocalPlayer {
     let rz = 0;
 
     // sprint
-    this.sprintAmt += ((a.sprinting && a.meleeT < 0 ? 1 : 0) - this.sprintAmt) * Math.min(1, dt * 9);
+    this.sprintAmt += ((a.dodgeT > 0 && a.meleeT < 0 ? 0.6 : 0) - this.sprintAmt) * Math.min(1, dt * 9);
     const sp = this.sprintAmt;
     if (melee) {
       base.x += -0.02 * sp;

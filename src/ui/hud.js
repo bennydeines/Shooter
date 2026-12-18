@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { TEAM_NAMES } from '../game/characters.js';
 import { MODES } from '../game/modes.js';
 import { ICONS } from './icons.js';
+import { SLOT_KEYS } from '../game/abilities.js';
 
 const _p = new THREE.Vector3();
 
@@ -21,9 +22,11 @@ const fmtTime = (s) => {
 };
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
+const PAD_SLOT_KEYS = ['LB', 'RB', '◀', '▲'];
 function keyHint(device, action) {
-  const kb = { ability: 'Q', grenade: 'G', interact: 'E', melee: 'V', reload: 'R' };
-  const pad = { ability: 'RB', grenade: 'LB', interact: 'X', melee: 'R3', reload: 'X' };
+  if (typeof action === 'number') return device === 'kbm' ? SLOT_KEYS[action] : PAD_SLOT_KEYS[action];
+  const kb = { interact: 'F', melee: 'V', reload: 'R' };
+  const pad = { interact: 'X', melee: 'R3', reload: 'X' };
   return device === 'kbm' ? kb[action] : pad[action];
 }
 
@@ -37,6 +40,10 @@ class HudView {
     this.root = root;
     this.vignette = el('div', 'hv-vignette', root);
     this.flashEl = el('div', 'hv-flash', root);
+    this.smokeEl = el('div', 'hv-smoke', root);
+    this.thermalEl = el('div', 'hv-thermal', root);
+    this.concEl = el('div', 'hv-conc', root);
+    this.blindEl = el('div', 'hv-blind', root);
     this.scope = el('div', 'hv-scope', root, '<div class="scope-ring"></div><div class="scope-h"></div><div class="scope-v"></div><div class="scope-post l"></div><div class="scope-post r"></div><div class="scope-post b"></div><div class="scope-circ"></div><div class="scope-dot"></div>');
     this.markers = el('div', 'hv-markers', root);
     this.markerPool = [];
@@ -73,17 +80,20 @@ class HudView {
     this.armorBar = this.vitals.querySelector('.vit-armor');
     this.ghostHp = 1;
 
+    // ability bar: Q / E / C with charges + X ultimate
     this.abil = el('div', 'hv-ability', root);
-    this.abil.innerHTML = `
-      <div class="ab-main"><svg viewBox="0 0 40 40" class="ab-ring"><circle cx="20" cy="20" r="17" class="bg"/><circle cx="20" cy="20" r="17" class="fg"/></svg><div class="ab-icon"></div><div class="ab-cd"></div><div class="ab-key"></div></div>
-      <div class="ab-gren"><div class="gr-icon">${ICONS.grenade}</div><span class="gr-n"></span><div class="ab-key gk"></div></div>`;
-    this.abRing = this.abil.querySelector('.fg');
-    this.abIcon = this.abil.querySelector('.ab-icon');
-    this.abCd = this.abil.querySelector('.ab-cd');
-    this.abKey = this.abil.querySelector('.ab-main .ab-key');
-    this.grN = this.abil.querySelector('.gr-n');
-    this.grKey = this.abil.querySelector('.gk');
-    this.abMain = this.abil.querySelector('.ab-main');
+    this.status = el('div', 'hv-status', root);
+    this.abSlots = [];
+    const slots = lp.actor.slots;
+    for (let i = 0; i < slots.length; i++) {
+      const sl = slots[i];
+      const ult = !!sl.def.ult;
+      const e = el('div', 'ab-slot' + (ult ? ' ult' : ''), this.abil);
+      e.innerHTML = (ult ? '<svg viewBox="0 0 40 40" class="ab-ring"><circle cx="20" cy="20" r="17" class="bg"/><circle cx="20" cy="20" r="17" class="fg"/></svg>' : '<div class="ab-fill"></div>')
+        + `<div class="ab-icon">${ICONS[sl.id] || ''}</div><div class="ab-cd"></div><div class="ab-pips"></div><div class="ab-key"></div>`;
+      e.title = sl.def.name;
+      this.abSlots.push({ e, fill: e.querySelector('.ab-fill'), ring: e.querySelector('.fg'), cd: e.querySelector('.ab-cd'), pips: e.querySelector('.ab-pips'), key: e.querySelector('.ab-key') });
+    }
 
     this.ammo = el('div', 'hv-ammo', root);
     this.ammo.innerHTML = `<div class="am-row"><span class="am-mag"></span><span class="am-res"></span></div><div class="am-name"></div><div class="am-bar"></div><div class="am-slots"></div><div class="am-warn"></div>`;
@@ -160,6 +170,13 @@ class HudView {
     const fl = Math.max(lp.healFlash, lp.spawnFlash * 0.6);
     this.set('fl', this.flashEl, 'opacity', fl.toFixed(2));
     this.set('flc', this.flashEl, 'class', lp.healFlash > lp.spawnFlash ? 'hv-flash heal' : 'hv-flash spawn');
+    // flashbang white-out, smoke, concussion, thermal vision
+    const blind = alive ? Math.min(1, a.blindT / 0.9) : 0;
+    this.set('bl', this.blindEl, 'opacity', blind.toFixed(2));
+    const smoke = alive ? g.smokeDensityAt(lp.camera.position) * 0.94 : 0;
+    this.set('sm', this.smokeEl, 'opacity', smoke.toFixed(2));
+    this.set('cc', this.concEl, 'opacity', (alive ? Math.min(1, a.concT / 1.2) * 0.85 : 0).toFixed(2));
+    this.set('th', this.thermalEl, 'opacity', alive && a.thermalT > 0 ? Math.min(1, a.thermalT * 2).toFixed(2) : '0');
 
     // ---- scope / crosshair
     const ads = a.ads;
@@ -169,18 +186,11 @@ class HudView {
     // real sights carry the aim point; only weapons without sights get a HUD dot
     const showDot = alive && def && def.noSights && ads > 0.6;
     this.set('dot', this.dot, 'display', showDot ? 'block' : 'none');
-    let crossOp = alive ? 1 - Math.min(1, ads * 2) : 0;
-    if (a.sprinting) crossOp *= 0.25;
+    const crossOp = alive ? 1 - Math.min(1, ads * 2) : 0;
     this.set('crossOp', this.cross, 'opacity', crossOp.toFixed(2));
     if (crossOp > 0 && def) {
-      // spread estimate matching Actor.fireShot
-      const hs = Math.hypot(a.vel.x, a.vel.z);
-      let sp = def.type === 'melee' ? 0 : THREE.MathUtils.lerp(def.spread, def.adsSpread, ads);
-      sp += (def.moveSpread || 0) * Math.min(1, hs / 6);
-      if (!a.body.onGround) sp += 0.02;
-      if (a.crouching && a.body.onGround) sp *= 0.8;
-      sp += a.spread;
-      if (a.hasPassive('steady')) sp *= 0.8;
+      // same spread as Actor.fireShot
+      const sp = a.currentSpread(def);
       const fov = THREE.MathUtils.degToRad(lp.camera.fov);
       const px = (Math.tan(sp) / Math.tan(fov / 2)) * (this.vh / 2);
       const gap = Math.max(4, px) + 2;
@@ -241,18 +251,44 @@ class HudView {
     this.set('vitp', this.vitals.querySelector('.vit-player'), 'text', a.name);
     this.set('vit', this.vitals, 'display', alive ? 'block' : 'none');
 
-    // ---- ability + grenade
-    const ab = a.char.ability;
-    this.set('abi', this.abIcon, 'html', ICONS[ab.id] || '');
-    const cdF = a.abilityCd > 0 ? a.abilityCd / ab.cd : 0;
-    const circ = 2 * Math.PI * 17;
-    this.abRing.style.strokeDashoffset = (circ * cdF).toFixed(1);
-    this.set('abcd', this.abCd, 'text', a.abilityCd > 0 ? String(Math.ceil(a.abilityCd)) : '');
-    this.set('abr', this.abMain, 'class', 'ab-main' + (a.abilityCd <= 0 ? ' ready' : '') + (a.abilityT > 0 ? ' active' : ''));
-    this.set('abk', this.abKey, 'text', keyHint(lp.device, 'ability'));
-    this.set('grk', this.grKey, 'text', keyHint(lp.device, 'grenade'));
-    this.set('grn', this.grN, 'text', '×' + a.grenades);
-    this.set('abd', this.abil, 'display', alive ? 'flex' : 'none');
+    // ---- ability bar
+    const locked = a.suppressT > 0;
+    for (let i = 0; i < this.abSlots.length; i++) {
+      const v = this.abSlots[i];
+      const sl = a.slots[i];
+      if (!sl) continue;
+      const k = 'ab' + i;
+      this.set(k + 'k', v.key, 'text', keyHint(lp.device, i));
+      if (sl.def.ult) {
+        const f = Math.min(1, a.ultPts / sl.cost);
+        const circ = 2 * Math.PI * 17;
+        this.set(k + 'r', v.ring, 'strokeDashoffset', (circ * (1 - f)).toFixed(1));
+        this.set(k + 'c', v.cd, 'text', f >= 1 ? '' : `${a.ultPts}/${sl.cost}`);
+        this.set(k + 's', v.e, 'class', 'ab-slot ult' + (f >= 1 ? ' ready' : '') + (locked ? ' locked' : ''));
+      } else {
+        const rech = sl.charges < sl.max && sl.t > 0;
+        this.set(k + 'f', v.fill, 'height', rech ? ((1 - sl.t / sl.cd) * 100).toFixed(0) + '%' : '0%');
+        this.set(k + 'c', v.cd, 'text', sl.charges <= 0 && rech ? String(Math.ceil(sl.t)) : '');
+        let pips = '';
+        for (let j = 0; j < sl.max; j++) pips += j < sl.charges ? '<i class="on"></i>' : '<i></i>';
+        this.set(k + 'p', v.pips, 'html', sl.max > 1 || sl.charges === 0 ? pips : '');
+        this.set(k + 's', v.e, 'class', 'ab-slot' + (sl.charges > 0 ? ' ready' : '') + (locked ? ' locked' : ''));
+      }
+    }
+    this.set('abd', this.abil, 'display', alive && this.abSlots.length ? 'flex' : 'none');
+    // status chips
+    const chips = [];
+    if (alive) {
+      if (a.revealedT > 0 && a.revealedBy && g.isEnemy(a, a.revealedBy)) chips.push('<b class="bad">AUFGEDECKT</b>');
+      if (locked) chips.push('<b class="bad">FÄHIGKEITEN GESTÖRT</b>');
+      if (a.concT > 0) chips.push('<b class="bad">BETÄUBT</b>');
+      if (a.stimT > 0) chips.push(`<b>KAMPFSPRITZE ${Math.ceil(a.stimT)}</b>`);
+      if (a.dmgRedT > 0) chips.push(`<b>FESTUNG ${Math.ceil(a.dmgRedT)}</b>`);
+      if (a.stealthT > 0) chips.push(`<b>SCHLEICHEN ${Math.ceil(a.stealthT)}</b>`);
+      if (a.thermalT > 0) chips.push(`<b>WÄRMEBILD ${Math.ceil(a.thermalT)}</b>`);
+      if (a.walking) chips.push('<b class="dim">GEHEN</b>');
+    }
+    this.set('chips', this.status, 'html', chips.join(''));
 
     // ---- ammo
     if (alive && w) {
@@ -440,7 +476,7 @@ class HudView {
           if (d > 80) continue;
           const isLocal = o.localIndex >= 0;
           place(o.pos.x, top, o.pos.z, `<span>${esc(o.name)}</span><i style="width:${(Math.max(0, o.hp / o.maxHp) * 100).toFixed(0)}%"></i>`, 'ally' + (isLocal ? ' local' : ''), false);
-        } else if (o.revealedT > 0 || o.boss) {
+        } else if ((o.revealedT > 0 && o.revealedBy && !g.isEnemy(a, o.revealedBy)) || o.boss) {
           place(o.pos.x, top, o.pos.z, o.boss ? `<span>${esc(o.name)}</span><i style="width:${(Math.max(0, o.hp / o.maxHp) * 100).toFixed(0)}%"></i>` : '', o.boss ? 'boss' : 'revealed', !!o.boss);
         }
       }
@@ -518,7 +554,7 @@ class HudView {
     for (const o of g.actors) {
       if (!o.alive || o === a) continue;
       if (!g.isEnemy(a, o)) dot(o.pos.x, o.pos.z, o.localIndex >= 0 ? '#ffd84a' : '#4ab0ff', r);
-      else if (o.revealedT > 0 || (o.lastFireT !== undefined && g.time - o.lastFireT < 1.2 && o.cloak <= 0) || o.boss) dot(o.pos.x, o.pos.z, '#ff4a3a', r);
+      else if ((o.revealedT > 0 && o.revealedBy && !g.isEnemy(a, o.revealedBy)) || (o.lastFireT !== undefined && g.time - o.lastFireT < 1.2) || o.boss) dot(o.pos.x, o.pos.z, '#ff4a3a', r);
     }
     c.restore();
     // self arrow (always points up)

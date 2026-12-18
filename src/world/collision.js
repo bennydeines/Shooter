@@ -69,6 +69,24 @@ export class CollisionWorld {
     return c;
   }
 
+  /** Remove a dynamic collider (e.g. a destroyed barricade). */
+  remove(c) {
+    const x0 = Math.floor(c.minX / CELL);
+    const x1 = Math.floor(c.maxX / CELL);
+    const z0 = Math.floor(c.minZ / CELL);
+    const z1 = Math.floor(c.maxZ / CELL);
+    for (let ix = x0; ix <= x1; ix++) {
+      for (let iz = z0; iz <= z1; iz++) {
+        const arr = this.grid.get(key(ix, iz));
+        if (!arr) continue;
+        const i = arr.indexOf(c);
+        if (i >= 0) arr.splice(i, 1);
+      }
+    }
+    const i = this.colliders.indexOf(c);
+    if (i >= 0) this.colliders.splice(i, 1);
+  }
+
   addBox(minX, minY, minZ, maxX, maxY, maxZ, opts) {
     return this.add(new Collider(minX, minY, minZ, maxX, maxY, maxZ, opts));
   }

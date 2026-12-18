@@ -64,6 +64,15 @@ export class BotBrain {
     this.path = null;
     this.goal = null;
     this.lastSeen = null;
+    this.lookAwayT = 0;
+  }
+
+  /** Teammate intel / noise: remember where an enemy was. */
+  hearAt(pos) {
+    if (this.visible) return;
+    if (!this.lastSeen) this.lastSeen = pos.clone();
+    else this.lastSeen.copy(pos);
+    this.lastSeenT = this.time;
   }
 
   // ------------------------------------------------------------------------------------------
@@ -78,6 +87,12 @@ export class BotBrain {
     const hunt = a.isEnemyAI;
     // co-op squad bots watch each other's backs: wider awareness
     const fovCos = g.mode.coop && !hunt ? Math.min(this.d.fovCos, -0.3) : this.d.fovCos;
+    // flashed: sees nothing until the eyes recover
+    if (a.blindT > 0.35) {
+      this.visible = false;
+      return;
+    }
+    const ch = new THREE.Vector3();
     for (const e of g.actors) {
       if (e === a || !e.alive || !g.isEnemy(a, e)) continue;
       const dx = e.pos.x - a.pos.x;
@@ -85,14 +100,20 @@ export class BotBrain {
       const dy = e.pos.y - a.pos.y;
       const d = Math.hypot(dx, dy, dz);
       if (d > this.d.see * (hunt ? 1.3 : 1)) continue;
-      if (e.cloak > 0 && d > 5 && e.revealedT <= 0) continue;
       const dot = (dx * fwd.x + dz * fwd.z) / (Math.hypot(dx, dz) || 1);
       const attacked = a.lastAttacker === e && a.time - a.lastDamageT < 2.5;
-      const heard = d < 9 || (e.fireFlash > 0 && d < 35);
+      // running footsteps carry; walking, crouching and stealth do not
+      const loud = !e.walking && !e.crouching && e.stealthT <= 0 && Math.hypot(e.vel.x, e.vel.z) > 3.3;
+      const spotted = e.revealedT > 0 && e.revealedBy && !g.isEnemy(a, e.revealedBy);
+      const heard = d < 2.5 || (loud && d < 12) || (e.fireFlash > 0 && d < 35) || spotted;
       if (dot < fovCos && !attacked && !heard && e !== this.target) continue;
-      // LOS to chest or head
-      const ch = e.eye(new THREE.Vector3());
-      const ok = g.world.lineOfSight(eye.x, eye.y, eye.z, ch.x, ch.y, ch.z) || g.world.lineOfSight(eye.x, eye.y, eye.z, ch.x, ch.y - 0.6, ch.z);
+      // line of sight to head or chest (walls, barricades and smoke block it)
+      e.eye(ch);
+      let ok = g.losClear(eye, ch);
+      if (!ok) {
+        ch.y -= 0.6;
+        ok = g.losClear(eye, ch);
+      }
       if (!ok) continue;
       let score = d;
       if (e === this.target) score -= 12;
@@ -219,6 +240,7 @@ export class BotBrain {
       this.perceive();
     }
     this.jumpCd -= dt;
+    this.lookAwayT = Math.max(0, (this.lookAwayT || 0) - dt);
     const t = this.target && this.target.alive ? this.target : null;
 
     // --- path / goal management
@@ -292,7 +314,8 @@ export class BotBrain {
         this.aimErr.x += (Math.random() - 0.5) * e;
         this.aimErr.y += (Math.random() - 0.5) * e * 0.6;
       }
-      const wantYaw = Math.atan2(-dx, -dz) + this.aimErr.x;
+      // after throwing a flash: turn away until it pops
+      const wantYaw = Math.atan2(-dx, -dz) + this.aimErr.x + (this.lookAwayT > 0 ? Math.PI * 0.85 : 0);
       const wantPitch = Math.atan2(dy, Math.hypot(dx, dz)) + this.aimErr.y;
       const turn = this.d.aimSpeed * dt * (this.visible ? 1 : 0.5);
       const dyaw = angDiff(wantYaw, a.yaw);
@@ -353,13 +376,8 @@ export class BotBrain {
           mvz = dz / flat;
         }
       }
-      // grenades
-      if (this.visible && a.grenades > 0 && dist > 9 && dist < 26 && Math.random() < this.d.nade * dt * 3) {
-        a.pitch = Math.min(1.0, a.pitch + 0.12 + dist * 0.008);
-        c.grenade = true;
-      }
       // abilities
-      this.useAbilityAI(c, t, dist);
+      this.abilityAI(c, t, dist, dt);
       // weapon management
       if (w && w.def.type !== 'melee') {
         if (w.mag === 0 && w.reserve === 0 && a.weapons.length > 1) c.nextWeapon = true;
@@ -385,9 +403,9 @@ export class BotBrain {
       if (w && w.def.type !== 'melee' && w.mag < w.def.mag * 0.5 && w.reserve > 0) c.reload = true;
       // switch back to primary
       if (a.cur !== 0 && a.weapons[0] && (a.weapons[0].mag > 0 || a.weapons[0].reserve > 0)) c.slot = 0;
-      // sprint on long paths
-      c.sprint = this.path && this.path.length - this.pathIdx > 3;
-      if (a.hp < a.maxHp * 0.4 && a.char.ability.id === 'heal' && a.abilityCd <= 0) c.ability = true;
+      // sneak (walk) when closing in on a recent contact
+      c.walk = !a.isEnemyAI && !!this.lastSeen && this.time - this.lastSeenT < 6 && this.lastSeen.distanceTo(a.pos) < 14;
+      this.abilityAI(c, null, 0, dt);
     }
 
     // fire control (semi-auto cadence)
@@ -424,7 +442,6 @@ export class BotBrain {
       c.moveY = mvx * -sy + mvz * -cy;
       c.moveX = mvx * cy + mvz * -sy;
     }
-    if (c.sprint && c.moveY < 0.5) c.sprint = false;
     if (this.crouchT > 0 && t) {
       this.crouchT -= dt;
       c.crouch = true;
@@ -492,39 +509,121 @@ export class BotBrain {
     return 60;
   }
 
-  useAbilityAI(c, t, dist) {
+  /** Tactical ability use. t = current target (or null), dist = distance to it. */
+  abilityAI(c, t, dist, dt) {
     const a = this.a;
-    if (a.abilityCd > 0) return;
-    const id = a.char.ability.id;
-    const r = Math.random();
-    switch (id) {
-      case 'adrenaline':
-        if (dist < 20 && r < 0.05) c.ability = true;
-        break;
-      case 'barrier':
-        if (a.time - a.lastDamageT < 0.5 && r < 0.2) c.ability = true;
-        break;
-      case 'cloak':
-        if (dist > 15 && r < 0.02) c.ability = true;
-        break;
-      case 'heal':
-        if (a.hp < a.maxHp * 0.5) c.ability = true;
-        break;
-      case 'turret':
-        if (dist < 30 && r < 0.04) c.ability = true;
-        break;
-      case 'cluster':
-        if (dist > 7 && dist < 22 && r < 0.03) {
-          a.pitch = Math.min(1.0, a.pitch + 0.15 + dist * 0.008);
-          c.ability = true;
-        }
-        break;
-      case 'scan':
-        if (r < 0.01) c.ability = true;
-        break;
-      case 'dash':
-        if (dist < 11 && dist > 3 && r < 0.06) c.ability = true;
-        break;
+    if (!a.slots.length || a.suppressT > 0 || a.abilityLock > 0) return;
+    this.abT = (this.abT || 0) - dt;
+    if (this.abT > 0) return;
+    this.abT = 0.25;
+    const R = Math.random;
+    const nade = this.d.nade * 2.5;
+    const hpF = a.hp / a.maxHp;
+    const hurt = a.time - a.lastDamageT < 1.2;
+    const vis = !!t && this.visible;
+    const recent = !!this.lastSeen && this.time - this.lastSeenT < 3;
+    const eyeY = a.pos.y + a.eyeHeight();
+    const lobAt = (p, d) => {
+      a.pitch = THREE.MathUtils.clamp(Math.atan2(p.y + 0.3 - eyeY, d) + 0.08 + d * 0.012, -0.6, 1.0);
+    };
+    const feetAt = (p) => {
+      const d = Math.hypot(p.x - a.pos.x, p.z - a.pos.z);
+      a.yaw = Math.atan2(-(p.x - a.pos.x), -(p.z - a.pos.z));
+      a.pitch = Math.atan2(p.y + 0.05 - eyeY, Math.max(0.5, d));
+    };
+    for (let i = 0; i < a.slots.length; i++) {
+      if (!a.abilityReady(i)) continue;
+      const id = a.slots[i].id;
+      let use = false;
+      switch (id) {
+        case 'frag':
+        case 'molotov':
+        case 'conc':
+          if (t && (vis || recent) && dist > 7 && dist < 24 && R() < nade) {
+            lobAt(vis ? t.pos : this.lastSeen, dist);
+            use = true;
+          }
+          break;
+        case 'flash':
+          if (t && !vis && recent && dist < 22 && R() < nade * 1.5) {
+            lobAt(this.lastSeen, Math.min(dist, 10));
+            use = true;
+            this.lookAwayT = 1.1;
+          }
+          break;
+        case 'smoke':
+          if (vis && hpF < 0.45 && hurt && R() < 0.5) {
+            a.pitch = -1.2; // drop at own feet to break line of sight
+            use = true;
+          }
+          break;
+        case 'knives':
+          if (vis && dist < 16 && ((a.weapon && a.weapon.reloading) || R() < nade * 0.6)) use = true;
+          break;
+        case 'dart':
+          if (!vis && recent && R() < 0.2) {
+            lobAt(this.lastSeen, this.lastSeen.distanceTo(a.pos));
+            use = true;
+          }
+          break;
+        case 'wire':
+        case 'lockdown':
+          if (vis && dist > 6 && dist < (id === 'wire' ? 14 : 35) && R() < (id === 'wire' ? nade * 0.6 : 0.4)) {
+            feetAt(t.pos);
+            use = true;
+          }
+          break;
+        case 'mortar':
+          if (vis && dist > 14 && dist < 80 && R() < 0.4) {
+            feetAt(t.pos);
+            use = true;
+          }
+          break;
+        case 'tripwire':
+        case 'sensor':
+          if (!t && R() < 0.03) {
+            a.pitch = -0.45;
+            use = true;
+          }
+          break;
+        case 'barricade':
+          if (vis && hurt && hpF < 0.75 && R() < 0.35) use = true;
+          break;
+        case 'turret':
+        case 'stim':
+          if (vis && dist < 26 && R() < nade) use = true;
+          break;
+        case 'armor':
+          if (a.armor < 20 && (vis || hurt) && R() < 0.4) use = true;
+          break;
+        case 'dash':
+          if (vis && hurt && hpF < 0.5 && R() < 0.3) use = true;
+          break;
+        case 'medpack':
+          if (hpF < 0.55 && R() < 0.6) use = true;
+          break;
+        case 'stealth':
+          if (!t && this.path && this.path.length - this.pathIdx > 6 && R() < 0.02) use = true;
+          break;
+        case 'assault':
+          if (vis && (hpF < 0.45 || dist < 15) && R() < 0.3) use = true;
+          break;
+        case 'fortress':
+        case 'smokewall':
+          if (vis && hurt && hpF < 0.6 && R() < 0.3) use = true;
+          break;
+        case 'thermal':
+        case 'drone':
+          if ((!vis && recent && R() < 0.3) || (!t && R() < 0.01)) use = true;
+          break;
+        case 'lazarett':
+          if (hpF < 0.4 && R() < 0.5) use = true;
+          break;
+      }
+      if (use) {
+        c.ab = i;
+        return;
+      }
     }
   }
 }

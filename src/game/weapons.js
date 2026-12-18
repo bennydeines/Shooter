@@ -121,7 +121,6 @@ export const WEAPONS = {
   },
 };
 
-export const GRENADE = { kind: 'frag', speed: 20, gravity: 18, radius: 0.12, splashR: 5, splashDmg: 105, fuse: 1.8, bounce: 0.4, life: 6, color: 0xffcc40 };
 
 export const PRIMARIES = ['ar', 'smg', 'burst', 'shotgun', 'autoshotgun', 'dmr', 'sniper', 'lmg', 'plasma', 'grenadelauncher'];
 export const SECONDARIES = ['pistol', 'revolver', 'machinepistol'];

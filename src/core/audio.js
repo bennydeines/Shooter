@@ -182,6 +182,71 @@ function buildLibrary(ctx) {
   L.spawn = makeBuf(ctx, synthTone(0.5, (t) => Math.sin(2 * Math.PI * (300 + t * 900) * t) * Math.exp(-t * 6) * 0.4 + nz() * 0.1 * Math.exp(-t * 10), { reverb: 0.3, gain: 0.45 }));
   L.death = makeBuf(ctx, synthTone(0.6, (t) => Math.sin(2 * Math.PI * (200 * Math.exp(-t * 3)) * t) * Math.exp(-t * 4) * 0.6 + nz() * Math.exp(-t * 15) * 0.4, { reverb: 0.3, gain: 0.55 }));
   L.beep = makeBuf(ctx, synthTone(0.1, (t) => Math.sin(2 * Math.PI * 2000 * t) * Math.exp(-t * 30), { reverb: 0, gain: 0.35, drive: 1 }));
+
+  // ---- tactical equipment
+  {
+    const r = noiseFn(77);
+    let lp = 0;
+    L.flashbang = makeBuf(ctx, synthTone(1.5, (t) => {
+      const fc = 300 + 7000 * Math.exp(-t * 14);
+      const a = 1 - Math.exp((-2 * Math.PI * fc) / SR);
+      lp += a * (r() - lp);
+      const crack = r() * Math.exp(-t * 35);
+      const boom = Math.sin(2 * Math.PI * (95 * Math.exp(-t * 6) + 38) * t) * Math.exp(-t * 4.5);
+      return crack * 1.3 + lp * Math.exp(-t * 3.5) * 1.2 + boom;
+    }, { reverb: 0.55, room: 0.45, drive: 2.8, gain: 1 }));
+  }
+  L.ring = makeBuf(ctx, synthTone(3.2, (t) => (Math.sin(2 * Math.PI * 3900 * t) + Math.sin(2 * Math.PI * 4170 * t) * 0.35) * Math.min(1, t * 6) * Math.exp(-t * 0.9) * 0.3, { reverb: 0, gain: 0.3, drive: 1 }));
+  {
+    const r = noiseFn(91);
+    let lp = 0;
+    L.smokepop = makeBuf(ctx, synthTone(2.4, (t) => {
+      const a = 1 - Math.exp((-2 * Math.PI * (1800 + 2500 * Math.exp(-t * 2))) / SR);
+      lp += a * (r() - lp);
+      const pop = Math.sin(2 * Math.PI * 140 * t) * Math.exp(-t * 30) * 0.8;
+      return pop + lp * Math.min(1, t * 20) * Math.exp(-t * 1.1) * 0.9;
+    }, { reverb: 0.25, gain: 0.55, drive: 1.2 }));
+  }
+  {
+    const r = noiseFn(101);
+    let lp = 0;
+    L.fire = makeBuf(ctx, synthTone(1.1, (t) => {
+      const a = 1 - Math.exp((-2 * Math.PI * 900) / SR);
+      lp += a * (r() - lp);
+      const pop = r() > 0.9985 ? r() * 3 : 0;
+      return lp * 0.9 * (0.7 + 0.3 * Math.sin(t * 9)) + pop;
+    }, { reverb: 0.15, gain: 0.5, drive: 1.3 }));
+  }
+  {
+    const r = noiseFn(113);
+    L.glass = makeBuf(ctx, synthTone(0.9, (t) => {
+      const burst = r() * Math.exp(-t * 25);
+      let tinkle = 0;
+      for (let k = 0; k < 6; k++) {
+        const t0 = 0.02 + k * 0.06;
+        if (t > t0) tinkle += Math.sin(2 * Math.PI * (3200 + k * 650) * (t - t0)) * Math.exp(-(t - t0) * 30) * 0.4;
+      }
+      const whoosh = r() * Math.min(1, t * 8) * Math.exp(-t * 3) * 0.5;
+      return burst + tinkle + whoosh;
+    }, { reverb: 0.3, gain: 0.7, drive: 1.5 }));
+  }
+  L.whistle = makeBuf(ctx, synthTone(1.4, (t) => Math.sin(2 * Math.PI * (1700 - t * 700) * t) * Math.min(1, t * 3) * (0.4 + t * 0.4) * 0.5, { reverb: 0.4, room: 0.5, gain: 0.5, drive: 1 }));
+  {
+    const r = noiseFn(127);
+    L.stim = makeBuf(ctx, synthTone(0.5, (t) => (t < 0.01 ? r() : 0) + r() * Math.exp(-Math.abs(t - 0.08) * 40) * 0.6 + r() * 0.25 * Math.exp(-t * 6) * (t > 0.08 ? 1 : 0), { reverb: 0.1, gain: 0.5, drive: 1.2 }));
+  }
+  {
+    const r = noiseFn(131);
+    L.wire = makeBuf(ctx, synthTone(0.8, (t) => {
+      let s = 0;
+      for (let k = 0; k < 5; k++) {
+        const t0 = k * 0.11;
+        if (t > t0) s += Math.sin(2 * Math.PI * (1400 + k * 380) * (t - t0)) * Math.exp(-(t - t0) * 18) * 0.35;
+      }
+      return s + r() * 0.15 * Math.exp(-t * 4);
+    }, { reverb: 0.2, gain: 0.5, drive: 1.3 }));
+  }
+  L.alarm = makeBuf(ctx, synthTone(0.7, (t) => Math.sin(2 * Math.PI * (Math.floor(t * 8) % 2 ? 1500 : 1100) * t) * 0.5 * Math.exp(-t * 1.5), { reverb: 0.1, gain: 0.45, drive: 1 }));
   return L;
 }
 

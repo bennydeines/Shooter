@@ -449,7 +449,7 @@ class HordeMode extends BaseMode {
         else {
           a.hp = a.maxHp;
           for (const w of a.weapons) w.reserve = Math.max(w.reserve, w.def.reserve || 0);
-          a.grenades = Math.max(a.grenades, 2);
+          a.refillAbilities(9);
         }
       }
     }

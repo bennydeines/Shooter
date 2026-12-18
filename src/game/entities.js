@@ -1,9 +1,8 @@
-// World entities: projectiles (rockets, grenades, plasma, cluster), sentry turrets, energy barriers, pickups.
+// World entities: projectiles (rockets, grenades and thrown equipment), sentry turrets, pickups.
 import * as THREE from 'three';
 import { buildWeaponModel } from './weaponModels.js';
 import { WEAPONS } from './weapons.js';
 import { neon } from '../core/materials.js';
-import { makeCanvasTexture } from '../core/textures.js';
 
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -11,27 +10,112 @@ const _v2 = new THREE.Vector3();
 let PROJ_GEOS = null;
 function projGeos() {
   if (PROJ_GEOS) return PROJ_GEOS;
+  const std = (color, rough = 0.55, metal = 0.3) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+  const olive = std(0x4a5236, 0.6, 0.25);
+  const dark = std(0x26282b, 0.5, 0.6);
+  const cyl = (r, h, mat, seg = 12) => new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, seg), mat);
+  const group = (...parts) => {
+    const g = new THREE.Group();
+    g.add(...parts);
+    return g;
+  };
   PROJ_GEOS = {
     rocket: (() => {
-      const g = new THREE.Group();
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.5, 10), new THREE.MeshStandardMaterial({ color: 0x4e5a3a, roughness: 0.6, metalness: 0.4 }));
+      const body = cyl(0.045, 0.5, std(0x4e5a3a, 0.6, 0.4), 10);
       body.rotation.x = Math.PI / 2;
-      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.18, 10), new THREE.MeshStandardMaterial({ color: 0xb02020, roughness: 0.5 }));
-      tip.rotation.x = -Math.PI / 2;
-      tip.position.z = -0.34;
-      const glow = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 3, 1) }));
-      glow.position.z = 0.28;
-      g.add(body, tip, glow);
-      return g;
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.16, 10), std(0x3a3e34, 0.5, 0.3));
+      tip.rotation.x = Math.PI / 2;
+      tip.position.z = 0.33;
+      const glow = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 3, 1) }));
+      glow.position.z = -0.28;
+      return group(body, tip, glow);
     })(),
-    grenade: new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), new THREE.MeshStandardMaterial({ color: 0x4e5a3a, roughness: 0.5, metalness: 0.4 })),
-    frag: new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), new THREE.MeshStandardMaterial({ color: 0x3a4030, roughness: 0.5, metalness: 0.5, emissive: 0xff3000, emissiveIntensity: 0.4 })),
-    cluster: new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), new THREE.MeshStandardMaterial({ color: 0x7a2a22, roughness: 0.4, metalness: 0.6, emissive: 0xff4010, emissiveIntensity: 1.5 })),
-    bomblet: new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xff4010, emissiveIntensity: 2 })),
-    plasma: new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 1.6, 6) })),
+    grenade: (() => {
+      const b = cyl(0.02, 0.1, std(0x6a6a4a, 0.5, 0.5), 10);
+      b.rotation.x = Math.PI / 2;
+      const nose = new THREE.Mesh(new THREE.SphereGeometry(0.02, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), std(0x9a8a40, 0.4, 0.7));
+      nose.rotation.x = Math.PI / 2;
+      nose.position.z = 0.05;
+      return group(b, nose);
+    })(),
+    frag: (() => {
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 10), olive);
+      body.scale.y = 1.15;
+      const fuse = cyl(0.012, 0.03, dark, 8);
+      fuse.position.y = 0.05;
+      const spoon = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.07, 0.006), dark);
+      spoon.position.set(0, 0.025, 0.04);
+      return group(body, fuse, spoon);
+    })(),
+    flash: (() => {
+      const body = cyl(0.024, 0.11, std(0x3a3c3e, 0.45, 0.6));
+      const top = cyl(0.012, 0.03, dark, 8);
+      top.position.y = 0.065;
+      return group(body, top);
+    })(),
+    conc: (() => {
+      const body = cyl(0.028, 0.1, std(0x1c1d1f, 0.5, 0.4));
+      const band = cyl(0.0285, 0.02, std(0xc8a020, 0.5, 0.2));
+      const top = cyl(0.012, 0.03, dark, 8);
+      top.position.y = 0.06;
+      return group(body, band, top);
+    })(),
+    smoke: (() => {
+      const body = cyl(0.032, 0.14, std(0x3e4a34, 0.65, 0.2));
+      const band = cyl(0.0325, 0.025, std(0xb8bab0, 0.6, 0.1));
+      band.position.y = 0.035;
+      const top = cyl(0.014, 0.03, dark, 8);
+      top.position.y = 0.08;
+      return group(body, band, top);
+    })(),
+    molotov: (() => {
+      const glass = new THREE.MeshStandardMaterial({ color: 0x5a3a18, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.85 });
+      const body = cyl(0.036, 0.15, glass, 14);
+      const shoulder = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.036, 0.04, 14), glass);
+      shoulder.position.y = 0.095;
+      const neck = cyl(0.013, 0.06, glass, 10);
+      neck.position.y = 0.14;
+      const rag = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.05, 0.02), std(0xb8a888, 0.9, 0));
+      rag.position.y = 0.18;
+      const flame = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 1.6, 0.4), transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }));
+      flame.position.y = 0.22;
+      return group(body, shoulder, neck, rag, flame);
+    })(),
+    knife: (() => {
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.022, 0.12), std(0xb8bcc0, 0.25, 0.9));
+      blade.position.z = 0.06;
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.02, 0.09), std(0x18191b, 0.7, 0.1));
+      handle.position.z = -0.045;
+      return group(blade, handle);
+    })(),
+    dart: (() => {
+      const shaft = cyl(0.01, 0.3, dark, 8);
+      shaft.rotation.x = Math.PI / 2;
+      const head = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.06, 8), std(0x8a8c8e, 0.3, 0.85));
+      head.rotation.x = Math.PI / 2;
+      head.position.z = 0.18;
+      const led = new THREE.Mesh(new THREE.SphereGeometry(0.008, 6, 4), new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 0.4, 0.1) }));
+      led.position.set(0, 0.012, 0.08);
+      const fins = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.002, 0.05), dark);
+      fins.position.z = -0.13;
+      const fins2 = fins.clone();
+      fins2.rotation.z = Math.PI / 2;
+      return group(shaft, head, led, fins, fins2);
+    })(),
+    shell: (() => {
+      const body = cyl(0.04, 0.32, std(0x4a5236, 0.6, 0.3), 10);
+      body.rotation.x = Math.PI / 2;
+      const nose = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.12, 10), std(0x3a3e30, 0.5, 0.4));
+      nose.rotation.x = Math.PI / 2;
+      nose.position.z = 0.22;
+      return group(body, nose);
+    })(),
   };
   return PROJ_GEOS;
 }
+
+const THROWN = new Set(['frag', 'flash', 'conc', 'smoke', 'molotov', 'knife', 'dart']);
+const POINTED = new Set(['rocket', 'knife', 'dart', 'shell', 'grenade']);
 
 export class Projectile {
   constructor(game, owner, origin, dir, p, weaponDef) {
@@ -43,15 +127,17 @@ export class Projectile {
     this.wdef = weaponDef;
     this.pos = origin.clone();
     this.vel = dir.clone().multiplyScalar(p.speed);
-    if (owner && (p.kind === 'frag' || p.kind === 'cluster')) this.vel.addScaledVector(owner.vel, 0.4);
+    if (owner && THROWN.has(p.kind)) this.vel.addScaledVector(owner.vel, 0.4);
     this.life = p.life || 5;
     this.fuse = p.fuse ?? 0;
     this.alive = true;
     this.age = 0;
     this.bounces = 0;
+    this.stuck = false;
     const src = projGeos()[p.kind] || projGeos().grenade;
     this.mesh = src.clone();
     this.mesh.position.copy(this.pos);
+    if (POINTED.has(this.kind)) this.mesh.lookAt(_v2.copy(this.pos).add(dir));
     game.scene.add(this.mesh);
     this.trailAcc = 0;
   }
@@ -59,6 +145,7 @@ export class Projectile {
   update(dt) {
     const g = this.game;
     this.age += dt;
+    if (this.stuck) return this._updateStuck(dt);
     this.life -= dt;
     if (this.p.fuse) {
       this.fuse -= dt;
@@ -69,47 +156,55 @@ export class Projectile {
     const sp = this.vel.length();
     const stepLen = sp * dt;
     if (stepLen < 1e-5) {
-      this._rest(dt);
+      this.mesh.position.copy(this.pos);
       return;
     }
     const dir = _v.copy(this.vel).divideScalar(sp);
     // actor hit along segment
     const target = g.segmentActorHit(this.pos, dir, stepLen + this.p.radius, this.owner, this.age < 0.08, this.p.radius);
     const wh = g.world.raycast(this.pos.x, this.pos.y, this.pos.z, dir.x, dir.y, dir.z, stepLen + this.p.radius, true);
-    const bh = g.barrierHit(this.pos, dir, stepLen + this.p.radius, this.team);
+    const bh = g.shieldHit(this.pos, dir, stepLen + this.p.radius);
     let tWorld = wh ? wh.t : Infinity;
-    if (bh && bh.t < tWorld) tWorld = bh.t;
+    const onShield = bh && bh.t < tWorld;
+    if (onShield) tWorld = bh.t;
     if (target && target.t < tWorld) {
       const hitPos = this.pos.clone().addScaledVector(dir, target.t);
-      if (this.kind === 'frag' || this.kind === 'cluster' || this.kind === 'bomblet' || (this.kind === 'grenade' && !this.p.impactPlayers)) {
-        // bounce off players
+      if (this.p.bounce && !this.p.impactPlayers) {
+        // grenades bounce off people
         this.vel.multiplyScalar(-0.25);
         return;
       }
-      return this.explode(hitPos, target.actor, target.head);
+      return this.explode(hitPos, target.actor, target.head, null);
     }
     if (tWorld < Infinity) {
-      const n = bh && (!wh || bh.t <= wh.t) ? bh.normal : _v2.set(wh.nx, wh.ny, wh.nz);
+      const n = onShield ? bh.normal : _v2.set(wh.nx, wh.ny, wh.nz);
       const hitPos = this.pos.clone().addScaledVector(dir, Math.max(0, tWorld - this.p.radius));
-      if (this.p.bounce && !(bh && (!wh || bh.t <= wh.t))) {
-        // reflect
+      if (this.p.bounce) {
+        // reflect, lose energy; rolling grenades settle on floors
         const vn = this.vel.dot(n);
         this.vel.addScaledVector(n, -2 * vn);
         this.vel.multiplyScalar(this.p.bounce);
-        if (n.y > 0.7) this.vel.x *= 0.7;
-        if (n.y > 0.7) this.vel.z *= 0.7;
+        if (n.y > 0.7) {
+          this.vel.x *= 0.7;
+          this.vel.z *= 0.7;
+        }
         this.pos.copy(hitPos).addScaledVector(n, 0.02);
         this.bounces++;
         if (Math.abs(vn) > 2) g.audio.play('bounce', this.pos, { vol: 0.6 });
         this.mesh.position.copy(this.pos);
+        // a smoke canister starts venting once it lies still
+        if (this.kind === 'smoke' && n.y > 0.7 && this.vel.length() < 1.2) return this.explode(this.pos, null);
         return;
       }
-      return this.explode(hitPos, null);
+      return this.explode(hitPos, null, false, n.clone());
     }
     this.pos.addScaledVector(dir, stepLen);
     this.mesh.position.copy(this.pos);
-    if (this.kind === 'rocket') this.mesh.lookAt(_v2.copy(this.pos).add(dir));
-    else this.mesh.rotation.x += dt * 8;
+    if (POINTED.has(this.kind)) this.mesh.lookAt(_v2.copy(this.pos).add(dir));
+    else {
+      this.mesh.rotation.x += dt * 9;
+      this.mesh.rotation.z += dt * 4;
+    }
     // trails
     this.trailAcc += dt;
     const fx = g.effects;
@@ -118,52 +213,111 @@ export class Projectile {
         this.trailAcc = 0;
         fx.trail(_v2.copy(this.pos).addScaledVector(dir, -0.3), 0xff9a40, 0.22, true);
       }
-    } else if (this.kind === 'plasma') {
-      if (this.trailAcc > 0.016) {
+    } else if (this.kind === 'molotov') {
+      if (this.trailAcc > 0.03) {
         this.trailAcc = 0;
-        fx.trail(this.pos, this.p.color, 0.14, false);
+        fx.trail(this.pos, 0xff8a30, 0.08, false);
       }
-    } else if (this.trailAcc > 0.05) {
-      this.trailAcc = 0;
-      fx.trail(this.pos, this.kind === 'cluster' ? 0xff4010 : 0xffa040, 0.05, false);
     }
   }
 
-  _rest() {
-    this.mesh.position.copy(this.pos);
+  _updateStuck(dt) {
+    this.stuckT -= dt;
+    if (this.kind === 'dart' && this.pulses > 0) {
+      this.pulseT -= dt;
+      if (this.pulseT <= 0) {
+        this.pulses--;
+        this.pulseT = 1.5;
+        this.dartPulse();
+      }
+    }
+    if (this.stuckT <= 0) this.dispose();
   }
 
-  explode(pos, directHit, head = false) {
-    if (!this.alive) return;
-    this.alive = false;
+  dartPulse() {
     const g = this.game;
-    g.scene.remove(this.mesh);
+    const o = this.pos.clone().addScaledVector(this.normal || _v.set(0, 1, 0), 0.15);
+    for (const a of g.actors) {
+      if (!a.alive || !g.isEnemy(this.owner, a)) continue;
+      const e = a.eye(new THREE.Vector3());
+      e.y -= 0.4;
+      if (e.distanceTo(o) > 35) continue;
+      if (g.losClear(o, e)) g.reveal(a, this.owner, 2.2);
+    }
+    g.effects.healBurst(this.pos, 3, 0xffa030);
+    g.audio.play('scan', this.pos, { vol: 0.7, maxDist: 50 });
+  }
+
+  stick(pos, normal, life) {
+    this.stuck = true;
+    this.stuckT = life;
+    this.pos.copy(pos);
+    this.normal = normal;
+    this.mesh.position.copy(pos);
+  }
+
+  explode(pos, directHit, head = false, normal = null) {
+    if (!this.alive || this.stuck) return;
+    const g = this.game;
     const p = this.p;
-    if (this.kind === 'plasma') {
-      if (directHit) g.applyDamage(directHit, (this.wdef ? this.wdef.damage : 20) * (head ? this.wdef.head : 1) * (this.owner ? this.owner.dmgScale : 1), this.owner, { weapon: this.wdef ? this.wdef.name : 'Plasma', weaponId: 'plasma', headshot: head, pos, dir: this.vel.clone().normalize() });
-      g.splash(pos, p.splashR, p.splashDmg, this.owner, directHit, 'Plasma', false);
-      g.effects.impact(pos, null, 'shield', p.color);
-      g.audio.play('impact', pos, { vol: 0.6, rate: 1.4 });
-      return;
-    }
-    if (directHit && this.wdef) {
-      g.applyDamage(directHit, this.wdef.damage * (this.owner ? this.owner.dmgScale : 1), this.owner, { weapon: this.wdef.name, weaponId: this.wdef === WEAPONS.rocket ? 'rocket' : 'grenadelauncher', explosive: true, pos, dir: this.vel.clone().normalize() });
-    }
-    const wname = this.wdef ? this.wdef.name : this.kind === 'cluster' || this.kind === 'bomblet' ? 'Cluster-Bombe' : 'Granate';
-    g.splash(pos, p.splashR, p.splashDmg, this.owner, directHit, wname, true, this.wdef ? (this.wdef === WEAPONS.rocket ? 'rocket' : 'grenadelauncher') : 'frag');
-    g.effects.explosion(pos, p.splashR * 0.8);
-    g.audio.play('explosion', pos, { vol: 1.2, ref: 10, maxDist: 220 });
-    g.shake(pos, p.splashR * 3, 0.6);
-    if (this.kind === 'cluster') {
-      for (let i = 0; i < 5; i++) {
-        const d = new THREE.Vector3((Math.random() - 0.5) * 2, 1.2 + Math.random(), (Math.random() - 0.5) * 2).normalize();
-        const bp = { kind: 'bomblet', speed: 6 + Math.random() * 4, gravity: 18, radius: 0.08, splashR: 3.2, splashDmg: 55, fuse: 0.5 + Math.random() * 0.6, bounce: 0.4, life: 3, color: 0xff4010 };
-        g.projectiles.push(new Projectile(g, this.owner, pos.clone().add(new THREE.Vector3(0, 0.3, 0)), d, bp, null));
+    const own = this.owner;
+    const dmgScale = own ? own.dmgScale : 1;
+    switch (this.kind) {
+      case 'knife': {
+        if (directHit) {
+          const mult = head ? p.head : 1;
+          g.applyDamage(directHit, p.damage * mult * dmgScale, own, { weapon: 'Wurfmesser', weaponId: 'knives', headshot: head, pos: pos.clone(), dir: this.vel.clone().normalize() });
+          g.effects.impact(pos, null, 'flesh');
+          g.audio.play('flesh', pos, { vol: 0.9 });
+          break;
+        }
+        g.audio.play('impact', pos, { vol: 0.6, rate: 1.6, maxDist: 20 });
+        this.stick(pos, normal, 5);
+        return;
+      }
+      case 'dart': {
+        if (directHit) g.reveal(directHit, own, 6);
+        this.stick(pos, normal, 5);
+        this.pulses = 3;
+        this.pulseT = 0.4;
+        g.audio.play('impact', pos, { vol: 0.5, rate: 1.8, maxDist: 25 });
+        return;
+      }
+      case 'flash':
+        g.flashBang(pos, own);
+        break;
+      case 'conc':
+        g.concussion(pos, own);
+        break;
+      case 'smoke':
+        g.spawnSmoke(pos);
+        break;
+      case 'molotov':
+        g.spawnFire(pos, own);
+        break;
+      default: {
+        // explosives: frag, launcher grenade, rocket, mortar shell
+        let wname = 'Splittergranate';
+        let wid = 'frag';
+        if (this.wdef) {
+          wname = this.wdef.name;
+          wid = this.wdef === WEAPONS.rocket ? 'rocket' : 'grenadelauncher';
+          if (directHit) g.applyDamage(directHit, this.wdef.damage * dmgScale, own, { weapon: wname, weaponId: wid, explosive: true, pos, dir: this.vel.clone().normalize() });
+        } else if (this.kind === 'shell') {
+          wname = 'Mörserschlag';
+          wid = 'mortar';
+        }
+        g.splash(pos, p.splashR, p.splashDmg, own, this.wdef ? directHit : null, wname, true, wid);
+        g.effects.explosion(pos, p.splashR * 0.8);
+        g.audio.play('explosion', pos, { vol: 1.2, ref: 10, maxDist: 220 });
+        g.shake(pos, p.splashR * 3, 0.6);
       }
     }
+    this.dispose();
   }
 
   dispose() {
+    this.alive = false;
     this.game.scene.remove(this.mesh);
   }
 }
@@ -236,12 +390,11 @@ export class Turret {
       let best = 36;
       for (const a of g.actors) {
         if (!a.alive || !g.isEnemy(a, this)) continue;
-        if (a.cloak > 0) continue;
         const d = a.pos.distanceTo(this.pos);
         if (d < best) {
           const e = a.eye(_v2);
           e.y -= 0.4;
-          if (g.world.lineOfSight(hp.x, hp.y, hp.z, e.x, e.y, e.z)) {
+          if (g.losClear(hp, e)) {
             best = d;
             this.target = a;
           }
@@ -290,135 +443,11 @@ export class Turret {
 
 // ------------------------------------------------------------------------------------------------
 
-let hexTex = null;
-function getHexTex() {
-  if (hexTex) return hexTex;
-  hexTex = makeCanvasTexture(256, (g, s) => {
-    g.fillStyle = 'rgba(0,0,0,0)';
-    g.clearRect(0, 0, s, s);
-    g.strokeStyle = 'rgba(255,255,255,0.9)';
-    g.lineWidth = 2;
-    const r = 16;
-    const h = Math.sqrt(3) * r;
-    for (let y = -1; y < s / h + 1; y++) {
-      for (let x = -1; x < s / (r * 3) + 1; x++) {
-        for (const off of [0, 1]) {
-          const cx = x * r * 3 + off * r * 1.5;
-          const cy = y * h + off * (h / 2);
-          g.beginPath();
-          for (let k = 0; k <= 6; k++) {
-            const a = (k / 6) * Math.PI * 2;
-            const px = cx + Math.cos(a) * r;
-            const py = cy + Math.sin(a) * r;
-            if (k === 0) g.moveTo(px, py);
-            else g.lineTo(px, py);
-          }
-          g.stroke();
-        }
-      }
-    }
-  });
-  hexTex.wrapS = hexTex.wrapT = THREE.RepeatWrapping;
-  return hexTex;
-}
-
-export class Barrier {
-  constructor(game, owner, pos, yaw, life) {
-    this.game = game;
-    this.owner = owner;
-    this.team = owner.team;
-    this.ownerId = owner.id;
-    this.pos = pos.clone();
-    const gy = game.world.groundAt(pos.x, pos.z, pos.y + 1.0, 0.3);
-    if (gy > -Infinity) this.pos.y = gy;
-    this.yaw = yaw;
-    this.w = 3.8;
-    this.h = 2.5;
-    this.d = 0.3;
-    this.life = life;
-    this.alive = true;
-    const color = new THREE.Color(owner.model.mats.accent.emissive);
-    const tex = getHexTex().clone();
-    tex.needsUpdate = true;
-    tex.repeat.set(2, 1.3);
-    this.mat = new THREE.MeshBasicMaterial({ color: color.clone().multiplyScalar(1.6), map: tex, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
-    const g = new THREE.Group();
-    const plane = new THREE.Mesh(new THREE.PlaneGeometry(this.w, this.h), this.mat);
-    plane.position.y = this.h / 2;
-    const fill = new THREE.Mesh(new THREE.PlaneGeometry(this.w, this.h), new THREE.MeshBasicMaterial({ color: color.clone().multiplyScalar(0.35), transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
-    fill.position.y = this.h / 2;
-    const base = new THREE.Mesh(new THREE.BoxGeometry(this.w, 0.12, 0.25), new THREE.MeshStandardMaterial({ color: 0x24262c, metalness: 0.8, roughness: 0.4 }));
-    base.position.y = 0.06;
-    const edge = new THREE.Mesh(new THREE.BoxGeometry(this.w, 0.04, 0.04), neon(color.getHex(), 5));
-    edge.position.y = this.h;
-    g.add(plane, fill, base, edge);
-    g.position.copy(this.pos);
-    g.rotation.y = yaw;
-    this.mesh = g;
-    this.t = 0;
-    game.scene.add(g);
-  }
-
-  update(dt) {
-    this.life -= dt;
-    this.t += dt;
-    const grow = Math.min(1, this.t * 4);
-    this.mesh.scale.set(1, grow, 1);
-    this.mat.map.offset.y = this.t * 0.1;
-    this.mat.opacity = 0.45 + Math.sin(this.t * 6) * 0.08 + (this.flash || 0);
-    this.flash = Math.max(0, (this.flash || 0) - dt * 3);
-    if (this.life < 1) this.mesh.visible = Math.floor(this.life * 12) % 2 === 0;
-    if (this.life <= 0) this.destroy();
-  }
-
-  /** Ray test in barrier-local space. Returns {t, normal} or null. */
-  ray(o, d, maxT) {
-    const c = Math.cos(-this.yaw);
-    const s = Math.sin(-this.yaw);
-    const ox = o.x - this.pos.x;
-    const oz = o.z - this.pos.z;
-    const lox = ox * c + oz * s;
-    const loz = -ox * s + oz * c;
-    const ldx = d.x * c + d.z * s;
-    const ldz = -d.x * s + d.z * c;
-    const loy = o.y - this.pos.y;
-    const ldy = d.y;
-    let tmin = 0;
-    let tmax = maxT;
-    const slab = (oo, dd, lo, hi) => {
-      if (Math.abs(dd) < 1e-9) return oo >= lo && oo <= hi;
-      let t1 = (lo - oo) / dd;
-      let t2 = (hi - oo) / dd;
-      if (t1 > t2) [t1, t2] = [t2, t1];
-      tmin = Math.max(tmin, t1);
-      tmax = Math.min(tmax, t2);
-      return tmin <= tmax;
-    };
-    if (!slab(lox, ldx, -this.w / 2, this.w / 2)) return null;
-    if (!slab(loy, ldy, 0, this.h)) return null;
-    if (!slab(loz, ldz, -this.d / 2, this.d / 2)) return null;
-    const sideSign = loz > 0 ? 1 : -1;
-    const n = new THREE.Vector3(Math.sin(this.yaw) * -sideSign * -1, 0, Math.cos(this.yaw) * sideSign);
-    // normal pointing back toward ray origin side in world space
-    const wn = new THREE.Vector3(0, 0, sideSign).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw);
-    void n;
-    return { t: tmin, normal: wn };
-  }
-
-  destroy() {
-    if (!this.alive) return;
-    this.alive = false;
-    this.game.scene.remove(this.mesh);
-  }
-}
-
-// ------------------------------------------------------------------------------------------------
-
 const PICKUP_INFO = {
   health: { respawn: 20, color: 0x40ff80, label: 'Medikit' },
   armor: { respawn: 30, color: 0x40a0ff, label: 'Schild' },
   ammo: { respawn: 18, color: 0xffd040, label: 'Munition' },
-  grenade: { respawn: 25, color: 0xff8040, label: 'Granate' },
+  grenade: { respawn: 25, color: 0xff8040, label: 'Ausrüstung' },
   weapon: { respawn: 35, color: 0xff40c0, label: 'Waffe' },
 };
 
@@ -460,9 +489,12 @@ export class Pickup {
       const st = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.05, 0.27), neon(0xffd040, 3));
       item.add(box, st);
     } else if (this.type === 'grenade') {
-      const m = buildWeaponModel('frag');
-      m.scale.setScalar(2.2);
-      item.add(m);
+      // equipment pouch: refills one charge of every ability
+      const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.24, 0.18), new THREE.MeshStandardMaterial({ color: 0x4a5236, roughness: 0.85, metalness: 0.05 }));
+      const lid = new THREE.Mesh(new THREE.BoxGeometry(0.37, 0.05, 0.19), new THREE.MeshStandardMaterial({ color: 0x3e4630, roughness: 0.85 }));
+      lid.position.y = 0.12;
+      const strap = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.25, 0.19), new THREE.MeshStandardMaterial({ color: 0x22241e, roughness: 0.8 }));
+      item.add(pouch, lid, strap);
     } else if (this.type === 'weapon') {
       const m = buildWeaponModel(this.weapon);
       m.rotation.y = Math.PI / 2;

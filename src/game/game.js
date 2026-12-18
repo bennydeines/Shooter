@@ -11,7 +11,9 @@ import { Actor } from './actor.js';
 import { BotBrain, BOT_NAMES } from './bot.js';
 import { createMode, MODES } from './modes.js';
 import { Effects } from './effects.js';
-import { Projectile, Turret, Barrier, Pickup } from './entities.js';
+import { Projectile, Turret, Pickup } from './entities.js';
+import { SmokeZone, FireZone, WireZone, LockdownZone, Tripwire, Sensor, Barricade } from './tactical.js';
+import { THROWS } from './abilities.js';
 import { CHARACTERS, TEAM_COLORS, charById } from './characters.js';
 import { WEAPONS } from './weapons.js';
 import { LocalPlayer } from './player.js';
@@ -72,7 +74,10 @@ export class Game {
     this.locals = [];
     this.projectiles = [];
     this.turrets = [];
-    this.barriers = [];
+    this.zones = []; // smoke, fire, wire, jammer
+    this.deployables = []; // tripwires, sensors, barricades
+    this.timers = [];
+    this.thermalTick = 0;
     this.pickups = [];
     this.killfeed = [];
     this.time = 0;
@@ -293,7 +298,7 @@ export class Game {
     const crouch = a.crouchAmt;
     const hy = a.pos.y + (1.74 - crouch * 0.42) * s;
     const th = raySphere(o, d, a.pos.x, hy, a.pos.z, 0.2 * s, maxT);
-    const r = 0.3 * Math.min(1.25, a.char.build.bulk) * s;
+    const r = 0.3 * s; // identical hitboxes for every operator
     const y0 = a.pos.y + 0.3 * s;
     const y1 = a.pos.y + (1.42 - crouch * 0.4) * s;
     const tb = rayVCapsule(o, d, a.pos.x, a.pos.z, y0, y1, r, maxT);
@@ -303,18 +308,59 @@ export class Game {
     return { t: tb, head: false, legs: y < a.pos.y + 0.8 * s };
   }
 
-  barrierHit(o, d, maxT, team) {
+  /** Nearest steel barricade along a ray (blocks everyone's bullets). */
+  shieldHit(o, d, maxT) {
     let best = null;
-    for (const b of this.barriers) {
-      if (!b.alive) continue;
-      if (team >= 0 && b.team === team) continue;
+    for (const b of this.deployables) {
+      if (!b.alive || b.kind !== 'barricade') continue;
       const h = b.ray(o, d, maxT);
       if (h && (!best || h.t < best.t)) {
         best = h;
-        best.barrier = b;
+        best.barricade = b;
       }
     }
     return best;
+  }
+
+  barricadeBlocks(a, b) {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const dz = b.z - a.z;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 1e-4) return false;
+    _v3.set(dx / len, dy / len, dz / len);
+    return !!this.shieldHit(a, _v3, len);
+  }
+
+  smokeBlocks(ax, ay, az, bx, by, bz) {
+    for (const z of this.zones) if (z.kind === 'smoke' && z.alive && z.blocks(ax, ay, az, bx, by, bz)) return true;
+    return false;
+  }
+
+  smokeDensityAt(p) {
+    let d = 0;
+    for (const z of this.zones) if (z.kind === 'smoke' && z.alive) d = Math.max(d, z.densityAt(p));
+    return d;
+  }
+
+  /** Clear line of sight between two points: walls, barricades and (unless ignored) smoke. */
+  losClear(a, b, ignoreSmoke = false) {
+    if (!this.world.lineOfSight(a.x, a.y, a.z, b.x, b.y, b.z)) return false;
+    if (this.barricadeBlocks(a, b)) return false;
+    return ignoreSmoke || !this.smokeBlocks(a.x, a.y, a.z, b.x, b.y, b.z);
+  }
+
+  /** Mark target as spotted for `by` and their team. */
+  reveal(target, by, dur) {
+    if (!target.alive) return;
+    if (target.revealedT < dur || target.revealedBy !== by) {
+      target.revealedT = Math.max(target.revealedT, dur);
+      target.revealedBy = by;
+    }
+    // allied bots learn where the target is
+    for (const [a, brain] of this.bots) {
+      if (a.alive && a !== target && !this.isEnemy(a, by) && this.isEnemy(a, target)) brain.hearAt(target.pos, 0.6);
+    }
   }
 
   segmentActorHit(o, d, len, owner, ignoreOwner, radius = 0) {
@@ -360,13 +406,12 @@ export class Game {
       let tEnd = wh ? wh.t : range;
       let endNormal = wh ? new THREE.Vector3(wh.nx, wh.ny, wh.nz) : null;
       let hitWorld = !!wh;
-      const bh = this.barrierHit(eye, d, tEnd, actor.team);
-      let barrier = null;
+      const bh = this.shieldHit(eye, d, tEnd);
+      let barricade = null;
       if (bh && bh.t < tEnd) {
         tEnd = bh.t;
         endNormal = bh.normal;
-        hitWorld = false;
-        barrier = bh.barrier;
+        barricade = bh.barricade;
       }
       const hits = [];
       for (const a of this.actors) {
@@ -379,6 +424,12 @@ export class Game {
         const hp = tu.headPos(_v);
         const t = raySphere(eye, d, hp.x, hp.y, hp.z, 0.45, tEnd);
         if (t >= 0) hits.push({ t, turret: tu });
+      }
+      for (const dp of this.deployables) {
+        if (!dp.alive || dp.kind !== 'sensor' || !this.isEnemy(actor, dp)) continue;
+        const c = dp.hitCenter(_v);
+        const t = raySphere(eye, d, c.x, c.y, c.z, 0.16, tEnd);
+        if (t >= 0) hits.push({ t, dep: dp });
       }
       hits.sort((x, y) => x.t - y.t);
       const pierce = 1 + (def.pierce || 0);
@@ -402,8 +453,11 @@ export class Game {
           this.effects.impact(hp, d.clone().negate(), 'world');
           continue;
         }
-        let mult = h.head ? def.head : h.legs ? 0.85 : 1;
-        if (h.head && actor.hasPassive('steady')) mult *= 1.15;
+        if (h.dep) {
+          h.dep.damage(def.damage * fall * actor.dmgScale);
+          continue;
+        }
+        const mult = h.head ? def.head : h.legs ? 0.85 : 1;
         const dmg = def.damage * fall * mult * actor.dmgScale;
         const prev = dmgAcc.get(h.actor) || { dmg: 0, head: false, pos: hp };
         prev.dmg += dmg;
@@ -421,9 +475,10 @@ export class Game {
         this.effects.impact(end, endNormal, 'world');
         if (Math.random() < 0.3) this.audio.play(Math.random() < 0.3 ? 'ricochet' : 'impact', end, { vol: 0.5 });
       }
-      if (barrier) {
-        this.effects.impact(end, endNormal, 'shield', barrier.mat.color.getHex());
-        barrier.flash = 0.4;
+      if (barricade && tEnd === bh.t) {
+        this.effects.impact(end, endNormal, 'world');
+        barricade.damage(def.damage * actor.dmgScale);
+        if (Math.random() < 0.5) this.audio.play('ricochet', end, { vol: 0.5, rate: 1.3 });
       }
       if (tracerCount < 3 && (def.pellets ? Math.random() < 0.4 : true)) {
         tracerCount++;
@@ -441,6 +496,11 @@ export class Game {
   turretFire(tu, origin, dir) {
     const wh = this.world.raycast(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, 60, true);
     let tEnd = wh ? wh.t : 60;
+    const sh = this.shieldHit(origin, dir, tEnd);
+    if (sh) {
+      tEnd = sh.t;
+      sh.barricade.damage(8);
+    }
     let target = null;
     let head = false;
     for (const a of this.actors) {
@@ -458,14 +518,14 @@ export class Game {
     this.effects.muzzle(muzzle, dir, 0xffd070, false, false);
     this.audio.play('turret', origin, { vol: 0.7 });
     if (target) {
-      this.applyDamage(target, 9 * (head ? 1.5 : 1), tu.owner, { weapon: 'Wächter-Turm', weaponId: 'turret', headshot: head, pos: end, dir });
+      this.applyDamage(target, 8 * (head ? 1.5 : 1), tu.owner, { weapon: 'Wächter-Turm', weaponId: 'turret', headshot: head, pos: end, dir });
       this.effects.impact(end, dir.clone().negate(), 'flesh');
     } else if (wh) this.effects.impact(end, new THREE.Vector3(wh.nx, wh.ny, wh.nz), 'world');
   }
 
   spawnProjectile(actor, origin, dir, p, def) {
     const start = origin.clone().addScaledVector(dir, 0.4);
-    if (p.kind !== 'frag' && p.kind !== 'cluster') {
+    if (def) {
       // start from muzzle-ish point but aim at the crosshair target
       const m = this.muzzleFor(actor, new THREE.Vector3());
       const wh = this.world.raycast(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, 200, true);
@@ -489,7 +549,8 @@ export class Game {
       c.y -= 0.7;
       const d = c.distanceTo(pos);
       if (d > radius) continue;
-      if (!this.world.lineOfSight(pos.x, pos.y + 0.2, pos.z, c.x, c.y, c.z) && !this.world.lineOfSight(pos.x, pos.y + 0.2, pos.z, c.x, c.y + 0.6, c.z)) continue;
+      const p0 = _v2.set(pos.x, pos.y + 0.2, pos.z);
+      if (!this.losClear(p0, c, true) && !this.losClear(p0, _v3.set(c.x, c.y + 0.6, c.z), true)) continue;
       let dmg = maxDmg * Math.pow(1 - d / radius, 0.65);
       if (a === owner) dmg *= 0.5;
       if (owner) dmg *= owner.dmgScale;
@@ -504,6 +565,11 @@ export class Game {
       if (!tu.alive || (owner && !this.isEnemy(owner, tu))) continue;
       const d = tu.headPos(_v).distanceTo(pos);
       if (d < radius) tu.hp -= maxDmg * (1 - d / radius);
+    }
+    for (const dp of this.deployables) {
+      if (!dp.alive || !dp.damage) continue;
+      const d = dp.pos.distanceTo(pos);
+      if (d < radius) dp.damage(maxDmg * 1.5 * (1 - d / radius));
     }
   }
 
@@ -545,9 +611,7 @@ export class Game {
     const bf = best.flatForward(_v2);
     const af = actor.flatForward(_v3);
     const back = bf.dot(af) > 0.55;
-    let dmg = back ? def.backstab : def.damage;
-    if (actor.hasPassive('brawler')) dmg *= 1.5;
-    dmg *= actor.dmgScale;
+    const dmg = (back ? def.backstab : def.damage) * actor.dmgScale;
     const hp = best.eye(new THREE.Vector3());
     hp.y -= 0.4;
     if (def.knock) {
@@ -557,22 +621,6 @@ export class Game {
     this.effects.impact(hp, af.clone().negate(), 'flesh');
     this.audio.play('flesh', hp, { vol: 1 });
     this.applyDamage(best, dmg, actor, { weapon: def.name, weaponId: Object.keys(WEAPONS).find((k) => WEAPONS[k] === def), melee: true, backstab: back, pos: hp, dir: af.clone() });
-  }
-
-  dashHit(actor) {
-    const set = actor.dashHitSet || (actor.dashHitSet = new Set());
-    for (const a of this.actors) {
-      if (a === actor || !a.alive || set.has(a) || !this.isEnemy(actor, a)) continue;
-      if (a.pos.distanceTo(actor.pos) < 1.4) {
-        set.add(a);
-        const f = actor.flatForward(new THREE.Vector3());
-        a.vel.addScaledVector(f, 12);
-        a.vel.y += 4;
-        this.effects.impact(a.eye(new THREE.Vector3()), f.clone().negate(), 'flesh');
-        this.audio.play('smash', a.pos, { vol: 1 });
-        this.applyDamage(a, 60 * actor.dmgScale, actor, { weapon: 'Blitz-Sprint', weaponId: 'dash', melee: true, pos: a.eye(new THREE.Vector3()), dir: f });
-      }
-    }
   }
 
   applyDamage(target, amount, attacker, info = {}) {
@@ -604,7 +652,8 @@ export class Game {
     victim.deaths++;
     victim.streak = 0;
     victim.respawnT = this.mode.respawnDelay(victim);
-    victim.breakCloak();
+    victim.addUlt(1);
+    victim.revealedT = 0;
     const d = info.dir || new THREE.Vector3(0, 0, 1);
     victim.model.die(d.x, d.z, !!info.explosive);
     this.audio.play('death', victim.pos, { vol: 0.7 });
@@ -614,9 +663,7 @@ export class Game {
       killer.streak++;
       killer.bestStreak = Math.max(killer.bestStreak, killer.streak);
       if (!this.mode.gunGame) killer.score += 100 + (info.headshot ? 25 : 0) + (info.melee ? 25 : 0);
-      if (killer.hasPassive('scavenger')) {
-        for (const w of killer.weapons) if (w.def.mag) w.reserve = Math.min(w.def.reserve * 1.5, w.reserve + w.def.mag);
-      }
+      killer.addUlt(1);
       // multikills
       const now = this.time;
       killer._mk = killer._mk && now - killer._mkT < 4 ? killer._mk + 1 : 1;
@@ -655,30 +702,235 @@ export class Game {
     this.mode.onKill(victim, killer, info);
   }
 
-  healPulse(actor, amount, radius) {
+  // ------------------------------------------------------------------------------------------
+  // Tactical equipment
+  // ------------------------------------------------------------------------------------------
+
+  later(delay, fn) {
+    this.timers.push({ t: delay, fn });
+  }
+
+  groundBelow(p, up = 0.6, maxDrop = 30) {
+    const gy = this.world.groundAt(p.x, p.z, p.y + up, 0.15, p.y - maxDrop);
+    return gy > -Infinity ? gy : null;
+  }
+
+  /** Apply fn to `actor` and every ally within radius (heals, armor). */
+  teamEffect(actor, radius, fn, color) {
     for (const a of this.actors) {
-      if (!a.alive) continue;
-      if (a !== actor && this.isEnemy(actor, a)) continue;
+      if (!a.alive || (a !== actor && this.isEnemy(actor, a))) continue;
       if (a.pos.distanceTo(actor.pos) > radius) continue;
-      a.hp = Math.min(a.maxHp, a.hp + amount);
+      fn(a);
       if (a.localIndex >= 0) this.locals[a.localIndex].screenFlash('heal');
     }
-    this.effects.healBurst(actor.pos, radius);
-    this.audio.play('heal', actor.pos, { vol: 1 });
+    this.effects.healBurst(actor.pos, radius, color);
+    this.audio.play('heal', actor.pos, { vol: 0.9 });
   }
 
-  pulseScan(actor, radius, dur) {
+  flashBang(pos, owner) {
+    this.effects.flash(pos, 10, 0xffffff, 0.14, 1.8);
+    this.effects.light(pos, 0xffffff, 260, 0.25, 30);
+    this.audio.play('flashbang', pos, { vol: 1.3, ref: 12, maxDist: 160 });
     for (const a of this.actors) {
-      if (!a.alive || !this.isEnemy(actor, a)) continue;
-      if (a.pos.distanceTo(actor.pos) < radius) a.revealedT = dur;
+      if (!a.alive || a.ccImmune()) continue;
+      const e = a.eye(new THREE.Vector3());
+      const d = e.distanceTo(pos);
+      if (d > 32) continue;
+      const p = _v2.copy(pos);
+      p.y += 0.08;
+      if (!this.losClear(p, e)) continue;
+      const f = a.forward(new THREE.Vector3());
+      const dot = f.dot(_v.copy(p).sub(e).divideScalar(d || 1));
+      // looking straight at it: full blind; from the side: partial; turned away: a short white-out
+      const k = dot > 0.55 ? 1 : dot > -0.1 ? 0.35 + ((dot + 0.1) / 0.65) * 0.65 : 0.12;
+      const distK = d < 8 ? 1 : Math.max(0.35, 1 - (d - 8) / 30);
+      const dur = 2.6 * k * distK;
+      if (dur < 0.2) continue;
+      if (dur > a.blindT) {
+        a.blindT = dur;
+        a.blindMax = dur;
+      }
+      if (a.localIndex >= 0) this.locals[a.localIndex].onFlashed(dur);
     }
-    this.effects.healBurst(actor.pos, 3, 0xffe040);
-    this.audio.play('scan', actor.pos, { vol: 1 });
   }
 
-  spawnBarrier(actor, pos, yaw, life) {
-    this.barriers.push(new Barrier(this, actor, pos, yaw, life));
-    this.audio.play('shield', pos, { vol: 1 });
+  concussion(pos, owner) {
+    const r = 6.5;
+    this.effects.explosion(pos, 1.6, 0xd0d8e0);
+    this.audio.play('explosion', pos, { vol: 0.8, rate: 1.7, maxDist: 120 });
+    this.shake(pos, 14, 0.5);
+    for (const a of this.actors) {
+      if (!a.alive) continue;
+      if (a !== owner && owner && !this.isEnemy(owner, a)) continue;
+      const c = a.eye(new THREE.Vector3());
+      c.y -= 0.6;
+      const d = c.distanceTo(pos);
+      if (d > r) continue;
+      if (!this.world.lineOfSight(pos.x, pos.y + 0.2, pos.z, c.x, c.y, c.z)) continue;
+      if (!a.ccImmune()) a.concT = Math.max(a.concT, 3.2 * (1 - (d / r) * 0.4));
+      if (a !== owner) this.applyDamage(a, 10 * (owner ? owner.dmgScale : 1), owner, { weapon: 'Schockgranate', weaponId: 'conc', explosive: true, pos: c.clone() });
+      if (a.localIndex >= 0) this.locals[a.localIndex].addShake(0.6);
+    }
+  }
+
+  spawnSmoke(pos, opts = {}) {
+    const p = pos.clone();
+    const gy = this.groundBelow(p, 0.4, 6);
+    if (gy !== null) p.y = gy;
+    this.zones.push(new SmokeZone(this, p, opts));
+    this.audio.play('smokepop', p, { vol: 0.9, maxDist: 60 });
+  }
+
+  spawnFire(pos, owner) {
+    const p = pos.clone();
+    const gy = this.groundBelow(p, 0.5, 12);
+    if (gy === null) return;
+    p.y = gy;
+    this.zones.push(new FireZone(this, owner, p));
+    this.audio.play('glass', p, { vol: 1, maxDist: 60 });
+    this.effects.explosion(p, 1.4, 0xff7a20);
+  }
+
+  removeOldest(list, owner, kind, keep) {
+    const mine = list.filter((x) => x.alive && x.owner === owner && x.kind === kind);
+    while (mine.length > keep) mine.shift().destroy();
+  }
+
+  spawnWire(actor, p, dir) {
+    const gy = this.groundBelow(p, 0.6, 4);
+    if (gy === null) return false;
+    const pos = p.clone();
+    pos.y = gy;
+    this.removeOldest(this.zones, actor, 'wire', 1);
+    this.zones.push(new WireZone(this, actor, pos, dir));
+    this.audio.play('wire', pos, { vol: 0.9, maxDist: 40 });
+    return true;
+  }
+
+  spawnTripwire(actor, p, hit) {
+    let dir;
+    const a = p.clone();
+    if (hit && Math.abs(hit.ny) < 0.5) {
+      dir = new THREE.Vector3(hit.nx, 0, hit.nz).normalize(); // anchored on a wall, spans the gap
+    } else {
+      dir = new THREE.Vector3(Math.cos(actor.yaw), 0, -Math.sin(actor.yaw)); // across the view
+    }
+    const gy = this.groundBelow(a, 0.4, 3);
+    if (gy === null) return false;
+    a.y = gy + 0.22;
+    const cast = (o, d, max) => {
+      const wh = this.world.raycast(o.x, o.y, o.z, d.x, d.y, d.z, max, true);
+      return o.clone().addScaledVector(d, wh ? Math.max(0, wh.t - 0.03) : max);
+    };
+    let A;
+    let B;
+    if (hit && Math.abs(hit.ny) < 0.5) {
+      A = a.clone().addScaledVector(dir, 0.03);
+      B = cast(A, dir, 9);
+    } else {
+      A = cast(a, dir.clone().negate(), 3);
+      B = cast(a, dir, 3);
+    }
+    if (A.distanceTo(B) < 0.8) return false;
+    this.removeOldest(this.deployables, actor, 'tripwire', 1);
+    this.deployables.push(new Tripwire(this, actor, A, B));
+    this.audio.play('deploy', a, { vol: 0.5, rate: 1.4, maxDist: 15 });
+    return true;
+  }
+
+  spawnSensor(actor, p) {
+    const gy = this.groundBelow(p, 0.5, 3);
+    if (gy === null) return false;
+    const pos = p.clone();
+    pos.y = gy;
+    this.removeOldest(this.deployables, actor, 'sensor', 1);
+    this.deployables.push(new Sensor(this, actor, pos));
+    this.audio.play('deploy', pos, { vol: 0.6, rate: 1.2, maxDist: 20 });
+    return true;
+  }
+
+  spawnBarricade(actor, pos, yaw) {
+    const p = pos.clone();
+    const gy = this.groundBelow(p, 0.8, 2.5);
+    if (gy === null) return false;
+    p.y = gy;
+    // needs room: no wall in the way at waist height
+    const eye = actor.pos.clone();
+    eye.y += 0.9;
+    if (!this.world.lineOfSight(eye.x, eye.y, eye.z, p.x, gy + 0.9, p.z)) return false;
+    this.removeOldest(this.deployables, actor, 'barricade', 0);
+    this.deployables.push(new Barricade(this, actor, p, yaw));
+    this.audio.play('deploy', p, { vol: 0.9, rate: 0.7, maxDist: 40 });
+    this.audio.play('smash', p, { vol: 0.5, rate: 1.3, maxDist: 40 });
+    return true;
+  }
+
+  spawnLockdown(actor, p) {
+    const gy = this.groundBelow(p, 0.5, 6);
+    if (gy === null) return false;
+    const pos = p.clone();
+    pos.y = gy;
+    this.zones.push(new LockdownZone(this, actor, pos));
+    this.audio.play('deploy', pos, { vol: 1, rate: 0.8, maxDist: 60 });
+    this.announce(`${actor.name}: Sperrzone aktiviert`, actor.team);
+    return true;
+  }
+
+  mortarStrike(actor, p) {
+    const gy = this.groundBelow(p, 0.5, 20);
+    if (gy === null) return false;
+    const c = p.clone();
+    c.y = gy;
+    this.effects.healBurst(c, 5, 0xff3a20);
+    this.audio.play('beep', c, { vol: 0.8, rate: 0.7, maxDist: 60 });
+    this.announce(`${actor.name}: Mörserschlag angefordert`, actor.team);
+    this.later(1.3, () => this.audio.play('whistle', c, { vol: 1.2, ref: 12, maxDist: 160 }));
+    for (let i = 0; i < 6; i++) {
+      this.later(2.0 + i * 0.32, () => {
+        const a = Math.random() * Math.PI * 2;
+        const r = Math.sqrt(Math.random()) * 5;
+        const start = new THREE.Vector3(c.x + Math.cos(a) * r, c.y + 45, c.z + Math.sin(a) * r);
+        const dir = new THREE.Vector3((Math.random() - 0.5) * 0.04, -1, (Math.random() - 0.5) * 0.04).normalize();
+        this.projectiles.push(new Projectile(this, actor, start, dir, THROWS.shell, null));
+      });
+    }
+    return true;
+  }
+
+  smokeWall(actor) {
+    const f = actor.flatForward(new THREE.Vector3());
+    let prev = actor.pos.clone();
+    prev.y += 1.2;
+    let n = 0;
+    for (let i = 0; i < 7; i++) {
+      const p = actor.pos.clone().addScaledVector(f, 3 + i * 3.2);
+      p.y += 1.2;
+      if (!this.world.lineOfSight(prev.x, prev.y, prev.z, p.x, p.y, p.z)) break;
+      const gy = this.groundBelow(p, 1.5, 8);
+      if (gy === null) continue;
+      const q = p.clone();
+      q.y = gy;
+      this.later(i * 0.12, () => this.spawnSmoke(q, { r: 3.3, life: 18 }));
+      prev = p;
+      n++;
+    }
+    return n > 0;
+  }
+
+  droneScan(actor) {
+    this.audio.play('dash', actor.pos, { vol: 0.6, rate: 0.5 });
+    for (let k = 0; k < 3; k++) {
+      this.later(0.5 + k * 2, () => {
+        if (this.ended) return;
+        const c = actor.pos;
+        for (const a of this.actors) {
+          if (!a.alive || !this.isEnemy(actor, a)) continue;
+          if (a.pos.distanceTo(c) < 60) this.reveal(a, actor, 2.5);
+        }
+        this.effects.healBurst(c, 12, 0xffc040);
+        this.audio.play('scan', c, { vol: 0.9 });
+      });
+    }
   }
 
   spawnTurret(actor, pos, life) {
@@ -758,34 +1010,36 @@ export class Game {
           au.play('step', a.pos, { vol: local ? 0.35 : 0.8, maxDist: 30, rateVar: 0.15 });
           break;
         case 'jump':
-        case 'doublejump':
           au.play('jump', a.pos, { vol: local ? 0.4 : 0.6, maxDist: 25 });
-          if (e.type === 'doublejump') this.effects.healBurst(a.pos, 0.8, 0xb040ff);
           break;
         case 'land':
           if (e.v < -8) au.play('land', a.pos, { vol: Math.min(1, -e.v / 18), maxDist: 30 });
           lp?.onLand(e.v);
           break;
-        case 'slide':
-          au.play('dash', a.pos, { vol: 0.35, rate: 0.6, maxDist: 25 });
-          break;
         case 'melee':
           lp?.onMelee();
           break;
         case 'throw':
-          au.play('throw', a.pos, { vol: 0.7, maxDist: 25 });
+          au.play('throw', a.pos, { vol: e.knife ? 0.5 : 0.7, maxDist: e.knife ? 12 : 25, rate: e.knife ? 1.5 : 1 });
           lp?.onThrow();
           break;
         case 'charge':
           au.play('charge', a.pos, { vol: 0.6, maxDist: 40 });
           break;
         case 'ability': {
-          const snd = { adrenaline: 'adrenaline', cloak: 'cloak', dash: 'dash', scan: null, heal: null, barrier: null, turret: null, cluster: 'throw' }[e.id];
-          if (snd) au.play(snd, a.pos, { vol: 1 });
-          if (e.id === 'adrenaline') this.effects.healBurst(a.pos, 1.5, 0xff6020);
-          lp?.onAbility(e.id);
+          const snd = { stim: 'stim', assault: 'stim', dash: 'dash', stealth: 'cloak', fortress: 'shield', thermal: 'scan' }[e.id];
+          if (snd) au.play(snd, a.pos, { vol: e.id === 'dash' ? 0.6 : 0.9, maxDist: 30 });
+          if (e.ult) this.effects.healBurst(a.pos, 1.6, 0xffc040);
+          if (e.kind === 'place' && !e.ult) lp?.onThrow();
+          lp?.onAbility(e.id, e.ult);
           break;
         }
+        case 'abilityDenied':
+          if (local) au.play('empty', null, { vol: 0.5, rate: 1.3 });
+          break;
+        case 'ultReady':
+          if (lp) lp.medal('ULTIMATE BEREIT', true);
+          break;
         case 'spawn':
           lp?.onSpawn();
           break;
@@ -823,7 +1077,8 @@ export class Game {
       if (frozen) {
         cmd.moveX = cmd.moveY = 0;
         cmd.fire = cmd.firePressed = cmd.jumpPressed = false;
-        cmd.grenade = cmd.ability = cmd.melee = false;
+        cmd.ab = -1;
+        cmd.melee = false;
       }
       lp.cmd = cmd;
       lp.actor.update(cmd, dt);
@@ -855,8 +1110,18 @@ export class Game {
     this.projectiles = this.projectiles.filter((p) => p.alive);
     for (const t of this.turrets) t.update(dt);
     this.turrets = this.turrets.filter((t) => t.alive);
-    for (const b of this.barriers) b.update(dt);
-    this.barriers = this.barriers.filter((b) => b.alive);
+    for (const z of this.zones) z.update(dt);
+    this.zones = this.zones.filter((z) => z.alive);
+    for (const d of this.deployables) d.update(dt);
+    this.deployables = this.deployables.filter((d) => d.alive);
+    if (this.timers.length) {
+      for (const t of this.timers) {
+        t.t -= dt;
+        if (t.t <= 0) t.fn();
+      }
+      this.timers = this.timers.filter((t) => t.t > 0);
+    }
+    this.updateThermal(dt);
     for (const p of this.pickups) {
       p.update(dt);
       if (!p.active) continue;
@@ -906,6 +1171,27 @@ export class Game {
     }
   }
 
+  /** Thermal vision: enemies in front and in line of sight (smoke does not stop it) get marked. */
+  updateThermal(dt) {
+    this.thermalTick -= dt;
+    if (this.thermalTick > 0) return;
+    this.thermalTick = 0.2;
+    for (const a of this.actors) {
+      if (!a.alive || a.thermalT <= 0) continue;
+      const e = a.eye(new THREE.Vector3());
+      const f = a.forward(new THREE.Vector3());
+      for (const o of this.actors) {
+        if (!o.alive || !this.isEnemy(a, o)) continue;
+        const oe = o.eye(_v2);
+        oe.y -= 0.4;
+        const d = oe.distanceTo(e);
+        if (d > 50) continue;
+        if (_v.copy(oe).sub(e).divideScalar(d || 1).dot(f) < 0.25) continue;
+        if (this.losClear(e, oe, true)) this.reveal(o, a, 0.35);
+      }
+    }
+  }
+
   tryPickup(a, p) {
     switch (p.type) {
       case 'health':
@@ -924,8 +1210,7 @@ export class Game {
         break;
       }
       case 'grenade':
-        if (a.grenades >= 4) return false;
-        a.grenades++;
+        if (!a.refillAbilities(1)) return false;
         break;
       case 'weapon': {
         if (this.mode.gunGame) return false;

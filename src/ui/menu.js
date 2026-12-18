@@ -15,23 +15,40 @@ import { DIFFICULTY } from '../game/bot.js';
 import { QUALITY } from '../render/renderer.js';
 import { settings, profile, save, levelFromXp } from '../core/settings.js';
 import { ICONS } from './icons.js';
+import { ABILITIES, SLOT_KEYS } from '../game/abilities.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const TEAM_CSS = ['#3aa0ff', '#ff4a3a'];
 const SLOT_CSS = ['#3ef0ff', '#ffd84a', '#ff5ad8', '#7dff6a'];
 
 const TIPS = [
-  'Sprinte und drücke Ducken, um zu rutschen — schneller als Laufen und schwerer zu treffen.',
-  'Kopfschüsse machen bis zu doppelten Schaden. Hawk bekommt noch 15 % extra.',
+  'Gehen (Shift / L3) ist lautlos und genauer. Wer rennt, ist zu hören und schießt ungenau.',
+  'Bleib zum Schießen stehen: Im Stand treffen alle Waffen am besten.',
+  'Kopfschüsse machen deutlich mehr Schaden. Alle Operatoren haben dieselbe Trefferzone.',
   'Nahkampf von hinten ist ein sofortiger Kill.',
-  'Waffen-Pickups (pinker Ring) gibt es nur an festen Punkten — Raketenwerfer und Railgun sind mächtig.',
-  'Granaten prallen ab. Nutze Wände, um um Ecken zu werfen.',
-  'In Herrschaft zählen gehaltene Punkte, nicht Kills.',
-  'Brakkas Barriere hält Kugeln auf — Verbündete schießen durch.',
-  'Nach 5 Sekunden ohne Schaden regenerierst du Lebenspunkte.',
-  'Controller: Ziel-Unterstützung lässt sich in den Einstellungen anpassen.',
+  'Rauch blockiert jede Sicht – auch die der Bots. Wärmebildsicht schaut hindurch.',
+  'Dreh dich von einer Blendgranate weg: Wer nicht hinschaut, ist kaum geblendet.',
+  'Splittergranaten prallen ab. Nutze Wände, um um Ecken zu werfen.',
+  'Das Stahlschild hält Kugeln von allen Seiten auf – auch die deines Teams.',
+  'Bewegungssensoren melden nur rennende Gegner. Wer geht, bleibt unentdeckt.',
+  'Ultimate-Punkte gibt es für Kills, Tode und alle 30 Sekunden im Spiel.',
+  'Ausrüstungstaschen auf der Karte füllen eine Ladung jeder Fähigkeit auf.',
+  'Nach 6 Sekunden ohne Schaden regenerierst du langsam Lebenspunkte.',
   'Splitscreen: Jeder Controller drückt A in der Lobby, um beizutreten.',
 ];
+
+const PAD_KEYS = ['LB', 'RB', '◀', '▲'];
+
+/** Ability kit of an operator as HTML (compact = one line per ability). */
+function kitHtml(ch, pad = false, compact = false) {
+  return `<div class="kit${compact ? ' compact' : ''}">${ch.kit
+    .map((k, i) => {
+      const a = ABILITIES[k.id];
+      const n = a.ult ? `${k.cost || 7} Pkt.` : (k.charges ?? a.charges) > 1 ? `×${k.charges ?? a.charges}` : '';
+      return `<div class="kit-ab${a.ult ? ' ult' : ''}"><span class="kit-key">${pad ? PAD_KEYS[i] : SLOT_KEYS[i]}</span><span class="kit-ic">${ICONS[k.id] || ''}</span><span class="kit-tx"><b>${esc(a.name)}</b>${n ? ` <small>${n}</small>` : ''}${compact ? '' : `<br>${esc(a.desc)}`}</span></div>`;
+    })
+    .join('')}</div>`;
+}
 
 function div(cls, html) {
   const d = document.createElement('div');
@@ -545,14 +562,11 @@ export class Menu {
       };
       const lab = { char: 'Operator', skin: 'Skin', primary: 'Primär', secondary: 'Sekundär', team: 'Team' };
       const pc = teams ? TEAM_CSS[sl.team] : SLOT_CSS[i];
-      const st = (v, max) => `<div class="stat-bar"><div style="width:${Math.min(100, (v / max) * 100).toFixed(0)}%"></div></div>`;
       e.className = 'slot' + (sl.ready ? ' isready' : '');
       e.innerHTML = `<div class="slot-card" style="--pc:${pc}">
         <div class="slot-head"><span class="slot-p">P${i + 1}</span><span class="slot-dev">${sl.device === 'kbm' ? ICONS.keyboard : ICONS.pad}</span></div>
         <div class="slot-name">${esc(ch.name)}</div><div class="slot-role">${esc(ch.role)}</div>
-        <div class="stats"><span>LEBEN</span>${st(ch.hp, 150)}<span>TEMPO</span>${st(ch.speed - 0.7, 0.45)}</div>
-        <div class="abil-line"><b>${esc(ch.ability.name)}:</b> ${esc(ch.ability.desc)}</div>
-        <div class="abil-line"><b>${esc(ch.passive.name)}:</b> ${esc(ch.passive.desc)}</div>
+        ${kitHtml(ch, sl.device !== 'kbm', true)}
         ${rows.map((r, k) => (r === 'ready' ? `<div class="srow ready${sl.row === k ? ' focus' : ''}" data-r="${k}">${sl.ready ? 'BEREIT ✓' : 'BEREIT?'}</div>` : `<div class="srow${sl.row === k ? ' focus' : ''}" data-r="${k}"><span class="k">${lab[r]}</span><span class="v">${val[r]}</span></div>`)).join('')}
       </div>`;
       const wid = this.cfg.mode === 'gun' ? 'railgun' : sl.primary;
@@ -626,11 +640,8 @@ export class Menu {
     const sk = c.skins[this.gallerySkin];
     const unlocked = this.skinUnlocked(this.gallerySkin);
     this.app.showroom.setSlot(0, c, sk, c.primary);
-    const st = (v, max) => `<div class="stat-bar"><div style="width:${Math.min(100, (v / max) * 100).toFixed(0)}%"></div></div>`;
     this.galInfo.innerHTML = `<div class="slot-role">${esc(c.role)}</div><div class="slot-name">${esc(c.name)}</div><div style="color:#c8d0d8">${esc(c.desc)}</div>
-      <div class="stats"><span>LEBEN</span>${st(c.hp, 150)}<span>TEMPO</span>${st(c.speed - 0.7, 0.45)}</div>
-      <div class="abil-line"><b>Fähigkeit · ${esc(c.ability.name)}</b><br>${esc(c.ability.desc)} · Abklingzeit ${c.ability.cd} s</div>
-      <div class="abil-line"><b>Passiv · ${esc(c.passive.name)}</b><br>${esc(c.passive.desc)}</div>
+      ${kitHtml(c, this.app.input.lastDevice !== 'kbm')}
       <div class="abil-line"><b>Ausrüstung</b><br>${esc(WEAPONS[c.primary].name)} · ${esc(WEAPONS[c.secondary].name)} · ${esc(WEAPONS[c.melee].name)}</div>
       <div class="skins">${c.skins.map((s, i) => `<span class="skin${i === this.gallerySkin ? ' on' : ''}${this.skinUnlocked(i) ? '' : ' locked'}">${esc(s.name)}${this.skinUnlocked(i) ? '' : ` · Lvl ${SKIN_UNLOCKS[i]}`}</span>`).join('')}</div>
       ${unlocked ? '' : `<div style="color:var(--warn);font-weight:700">Freischaltung ab Level ${SKIN_UNLOCKS[this.gallerySkin]}</div>`}`;

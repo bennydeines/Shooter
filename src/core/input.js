@@ -145,19 +145,19 @@ export class InputManager {
       c.aim = this.mouseButtons.has(2);
       c.jump = this.key('Space');
       c.jumpPressed = this.keyPressed('Space');
-      c.sprint = this.key('ShiftLeft') || this.key('ShiftRight');
-      if (this.keyPressed('KeyC')) st.crouchToggle = !st.crouchToggle;
-      const ctrl = this.key('ControlLeft') || this.key('ControlRight');
-      if (ctrl) st.crouchToggle = false;
-      c.crouch = ctrl || st.crouchToggle;
-      c.crouchPressed = this.keyPressed('ControlLeft') || this.keyPressed('ControlRight') || this.keyPressed('KeyC');
-      if (c.sprint && st.crouchToggle && c.crouchPressed === false && c.moveY > 0) st.crouchToggle = false;
+      // Shift = walk (silent, accurate); running is the default
+      c.walk = this.key('ShiftLeft') || this.key('ShiftRight');
+      c.crouch = this.key('ControlLeft') || this.key('ControlRight');
+      c.crouchPressed = this.keyPressed('ControlLeft') || this.keyPressed('ControlRight');
       c.reload = this.keyPressed('KeyR');
-      c.melee = this.keyPressed('KeyV') || this.keyPressed('KeyF') || this.mousePressed.has(3);
-      c.grenade = this.keyPressed('KeyG') || this.mousePressed.has(4);
-      c.ability = this.keyPressed('KeyQ');
-      c.interact = this.key('KeyE');
-      c.interactPressed = this.keyPressed('KeyE');
+      c.melee = this.keyPressed('KeyV') || this.mousePressed.has(3);
+      // abilities: Q / E / C (also G, mouse 5) / X = ultimate
+      if (this.keyPressed('KeyQ')) c.ab = 0;
+      else if (this.keyPressed('KeyE')) c.ab = 1;
+      else if (this.keyPressed('KeyC') || this.keyPressed('KeyG') || this.mousePressed.has(4)) c.ab = 2;
+      else if (this.keyPressed('KeyX')) c.ab = 3;
+      c.interact = this.key('KeyF');
+      c.interactPressed = this.keyPressed('KeyF');
       if (this.keyPressed('Digit1')) c.slot = 0;
       if (this.keyPressed('Digit2')) c.slot = 1;
       if (this.keyPressed('Digit3')) c.slot = 2;
@@ -199,23 +199,15 @@ export class InputManager {
     c.aim = this.padValue(i, PAD.LT) > 0.35;
     c.jump = this.padDown(i, PAD.A);
     c.jumpPressed = this.padPressed(i, PAD.A);
-    if (this.padPressed(i, PAD.L3)) st.sprintToggle = !st.sprintToggle;
-    if (c.moveY < 0.3) st.sprintToggle = false;
-    c.sprint = !!st.sprintToggle;
+    // L3 toggles walking (silent); it ends when the stick is released
+    if (this.padPressed(i, PAD.L3)) st.walkToggle = !st.walkToggle;
+    if (Math.hypot(c.moveX, c.moveY) < 0.15) st.walkToggle = false;
+    c.walk = !!st.walkToggle;
     if (this.padPressed(i, PAD.B)) {
-      if (st.sprintToggle) {
-        c.crouchPressed = true;
-        st.crouchToggle = false;
-        st.slideHold = 0.25;
-      } else {
-        st.crouchToggle = !st.crouchToggle;
-        c.crouchPressed = true;
-      }
+      st.crouchToggle = !st.crouchToggle;
+      c.crouchPressed = true;
     }
-    if (st.slideHold > 0) {
-      st.slideHold -= dt;
-      c.crouch = true;
-    } else c.crouch = !!st.crouchToggle || this.padDown(i, PAD.DOWN);
+    c.crouch = !!st.crouchToggle || this.padDown(i, PAD.DOWN);
     if (c.jumpPressed) st.crouchToggle = false;
     // X: tap = reload, hold = interact
     if (this.padDown(i, PAD.X)) {
@@ -228,12 +220,13 @@ export class InputManager {
     c.interactPressed = this.padPressed(i, PAD.X);
     c.nextWeapon = this.padPressed(i, PAD.Y);
     c.melee = this.padPressed(i, PAD.R3);
-    c.grenade = this.padPressed(i, PAD.LB);
-    c.ability = this.padPressed(i, PAD.RB);
+    // abilities: LB / RB / D-pad left / D-pad up = ultimate
+    if (this.padPressed(i, PAD.LB)) c.ab = 0;
+    else if (this.padPressed(i, PAD.RB)) c.ab = 1;
+    else if (this.padPressed(i, PAD.LEFT)) c.ab = 2;
+    else if (this.padPressed(i, PAD.UP)) c.ab = 3;
     c.scoreboard = this.padDown(i, PAD.BACK);
     c.pause = this.padPressed(i, PAD.START);
-    if (this.padPressed(i, PAD.UP)) c.slot = 0;
-    if (this.padPressed(i, PAD.LEFT)) c.slot = 1;
     if (this.padPressed(i, PAD.RIGHT)) c.slot = 2;
     return c;
   }
