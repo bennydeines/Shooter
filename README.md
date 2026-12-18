@@ -5,9 +5,11 @@ oder als Windows-Programm (EXE). Das ganze Spiel ist **eine einzige HTML-Datei**
 Modelle, Karten, Sounds und Musik werden beim Start prozedural erzeugt, dazu kommen echte
 Foto-Texturen (CC0) für Beton, Metall, Stein, Sand, Schnee, Holz & Co.
 
-- 5 Karten, 6 Spielmodi, 8 Operatoren mit eigenen Fähigkeiten und Skins
-- 19 Waffen: Pistolen, MPs, Sturm-/Präzisions-/Scharfschützengewehre, Schrotflinten, MG,
-  Plasma, Granat- und Raketenwerfer, Railgun, Minigun, Messer, Katana, Vorschlaghammer
+- 5 Karten, 6 Spielmodi, 8 Operatoren mit je drei taktischen Fähigkeiten, einer Ultimate und Skins
+- 19 Waffen mit detaillierten Modellen und echten Visieren (Kimme und Korn, Rotpunkt, Holo,
+  Zielfernrohr), durch die man beim Zielen hindurchschaut: Pistolen, Revolver, MPs, Sturm- und
+  Kampfgewehre, Schrotflinten, DMR, Scharfschützengewehre, MG, Granat- und Raketenwerfer,
+  Minigun, Messer, Katana, Vorschlaghammer
 - Splitscreen für bis zu 4 Spieler an einem Bildschirm (Tastatur/Maus + Controller), mit Bots auffüllbar
 - Koop-Wellenmodus gegen Synth-Krieger mit Titan-Bosskämpfen
 
@@ -36,18 +38,24 @@ Auflösung hält die Bildrate auf schwächeren Laptops stabil.
 | Bewegen | W A S D | Linker Stick |
 | Umsehen | Maus | Rechter Stick |
 | Schießen | Linke Maustaste | RT |
-| Zielen | Rechte Maustaste | LT |
-| Springen / Doppelsprung | Leertaste | A |
-| Ducken / Rutschen (beim Sprint) | Strg / C | B |
-| Sprinten | Shift | L3 |
+| Zielen (durchs Visier) | Rechte Maustaste | LT |
+| Springen | Leertaste | A |
+| Ducken | Strg halten | B (umschalten) / Steuerkreuz ▼ |
+| Gehen (leise, genauer) | Shift halten | L3 (umschalten) |
 | Nachladen | R | X tippen |
-| Aufheben | E | X halten |
-| Nahkampf | V / F | R3 |
-| Granate | G | LB |
-| Fähigkeit | Q | RB |
-| Waffe wechseln | Mausrad / 1 2 3 | Y / Steuerkreuz |
+| Aufheben / Interagieren | F | X halten |
+| Nahkampf | V / Maustaste 4 | R3 |
+| Fähigkeit 1 | Q | LB |
+| Fähigkeit 2 | E | RB |
+| Fähigkeit 3 | C / G / Maustaste 5 | Steuerkreuz ◀ |
+| Ultimate | X | Steuerkreuz ▲ |
+| Waffe wechseln | Mausrad / 1 2 3 | Y / Steuerkreuz ▶ (Nahkampfwaffe) |
 | Punktestand | Tab | Back |
 | Pause | Esc / P | Start |
+
+Rennen ist die Standardbewegung, aber laut und ungenau. Wer geht oder stehen bleibt, ist leise
+und trifft besser. Kopfschüsse machen deutlich mehr Schaden, und alle Operatoren haben dieselbe
+Trefferzone und 100 Lebenspunkte.
 
 **Splitscreen:** *Match erstellen* → in der Lobby drückt jeder Spieler auf seinem Gerät
 (Tastatur oder Controller) eine Taste, um beizutreten. Freie Plätze werden mit Bots gefüllt.
@@ -76,16 +84,21 @@ Auflösung hält die Bildrate auf schwächeren Laptops stabil.
 
 ## Operatoren
 
-| Operator | Rolle | Fähigkeit | Passiv |
-|---|---|---|---|
-| KAIRO | Sturm | Adrenalin (+30 % Tempo und Feuerrate) | Schnellladen |
-| BRAKKA | Tank | Energie-Barriere | Panzerung (−15 % Schaden) |
-| NYX | Infiltratorin | Phasen-Tarnung | Doppelsprung |
-| SERA | Sanitäterin | Nano-Puls (Team-Heilung) | Bio-Regeneration |
-| JUNO | Ingenieurin | Wächter-Turm | Plünderer |
-| RAZE | Sprengmeister | Cluster-Bombe | Sprengschutz |
-| HAWK | Scharfschütze | Puls-Scan | Ruhige Hand |
-| VOLT | Brawler | Blitz-Sprint | Schläger (+50 % Nahkampf) |
+Vor jedem Schnellspiel wählst du deinen Operator; in der Lobby (*Match erstellen*) wählt jeder
+Spieler selbst. Jeder Operator hat drei taktische Fähigkeiten mit Ladungen und Abklingzeit sowie
+eine Ultimate. Die Ultimate lädt sich über Punkte auf: für Kills, für Tode und alle 30 Sekunden.
+Ausrüstungstaschen auf der Karte füllen je eine Ladung auf.
+
+| Operator | Rolle | Q | E | C | X (Ultimate) |
+|---|---|---|---|---|---|
+| KAIRO | Angriff | Blendgranate ×2 | Ausweichsprint | Kampfspritze | Sturmangriff |
+| BRAKKA | Verteidigung | Stacheldraht | Stahlschild | Plattenträger | Festung |
+| NYX | Infiltration | Rauchgranate | Wurfmesser ×3 | Schleichmodus | Wärmebildsicht |
+| SERA | Sanitäterin | Rauchgranate ×2 | Sanitätspack | Schockgranate | Lazarett |
+| JUNO | Ingenieurin | Stolperdraht ×2 | Wächter-Turm | Bewegungssensor | Sperrzone |
+| KORDA | Sprengmeister | Brandsatz | Splittergranate ×2 | Schockgranate | Mörserschlag |
+| HAWK | Aufklärung | Blendgranate | Aufklärungspfeil | Bewegungssensor | Drohnen-Scan |
+| VOLT | Kontrolle | Brandsatz | Rauchgranate ×2 | Stacheldraht | Nebelwand |
 
 Skins werden mit Spieler-Level freigeschaltet (Fortschritt wird im Browser gespeichert).
 

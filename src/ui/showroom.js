@@ -60,11 +60,11 @@ export class Showroom {
     const cols = [0x3ef0ff, 0xff3d81, 0x3ef0ff, 0x9a4dff, 0x3ef0ff];
     for (let i = 0; i < 14; i++) {
       const a = Math.PI * 0.62 + (i / 13) * Math.PI * 0.76;
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.06, 9, 0.06), neon(cols[i % cols.length], i % 3 === 0 ? 3.5 : 1.4));
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.06, 9, 0.06), neon(cols[i % cols.length], i % 3 === 0 ? 2.2 : 0.9));
       strip.position.set(Math.sin(a) * 15.8, 5, 2 + Math.cos(a) * 15.8);
       s.add(strip);
     }
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(7, 0.03, 8, 128), neon(0x3ef0ff, 2.5));
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(7, 0.03, 8, 128), neon(0x3ef0ff, 1.6));
     ring.rotation.x = Math.PI / 2;
     ring.position.set(0, 0.02, -2);
     s.add(ring);

@@ -539,7 +539,7 @@ export class BotBrain {
         case 'frag':
         case 'molotov':
         case 'conc':
-          if (t && (vis || recent) && dist > 7 && dist < 24 && R() < nade) {
+          if (t && (vis || recent) && dist > (id === 'molotov' ? 5.5 : 7) && dist < 24 && R() < nade) {
             lobAt(vis ? t.pos : this.lastSeen, dist);
             use = true;
           }

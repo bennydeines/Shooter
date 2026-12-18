@@ -469,7 +469,7 @@ export class Pickup {
     const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.62, 0.08, 24), new THREE.MeshStandardMaterial({ color: 0x1c1e22, metalness: 0.8, roughness: 0.35 }));
     pad.position.y = 0.04;
     pad.receiveShadow = true;
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.025, 6, 32), neon(col, 4));
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.025, 6, 32), neon(col, 1.8));
     ring.rotation.x = Math.PI / 2;
     ring.position.y = 0.085;
     g.add(pad, ring);
@@ -477,16 +477,42 @@ export class Pickup {
     item.position.y = 0.75;
     if (this.type === 'health') {
       const box = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.28, 0.3), new THREE.MeshStandardMaterial({ color: 0xe8ecef, roughness: 0.35, metalness: 0.1 }));
-      const c1 = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.06, 0.31), neon(0x40ff80, 4));
-      const c2 = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.2, 0.31), neon(0x40ff80, 4));
-      item.add(box, c1, c2);
+      // first-aid case: printed cross, handle and latches
+      const crossM = new THREE.MeshStandardMaterial({ color: 0x1fa34a, emissive: 0x1fa34a, emissiveIntensity: 0.35, roughness: 0.5 });
+      const c1 = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.06, 0.31), crossM);
+      const c2 = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.2, 0.31), crossM);
+      const dark = new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.6, metalness: 0.4 });
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.03, 0.04), dark);
+      handle.position.y = 0.17;
+      const seam = new THREE.Mesh(new THREE.BoxGeometry(0.425, 0.012, 0.305), dark);
+      item.add(box, c1, c2, handle, seam);
     } else if (this.type === 'armor') {
-      const s = new THREE.Mesh(new THREE.OctahedronGeometry(0.26, 0), new THREE.MeshStandardMaterial({ color: 0x0a1830, emissive: 0x40a0ff, emissiveIntensity: 2.2, metalness: 1, roughness: 0.15 }));
-      s.scale.set(1, 1.3, 0.5);
-      item.add(s);
+      // plate carrier: front/back plates, cummerbund, shoulder straps, mag pouches
+      const fab = new THREE.MeshStandardMaterial({ color: 0x3b4350, roughness: 0.85, metalness: 0.05 });
+      const plateM = new THREE.MeshStandardMaterial({ color: 0x2c323b, roughness: 0.6, metalness: 0.2 });
+      const front = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.42, 0.06), plateM);
+      front.position.z = 0.11;
+      const back = front.clone();
+      back.position.z = -0.11;
+      const band = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.13, 0.26), fab);
+      band.position.y = -0.13;
+      item.add(front, back, band);
+      for (const sx of [-1, 1]) {
+        const strap = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.03, 0.28), fab);
+        strap.position.set(sx * 0.11, 0.2, 0);
+        item.add(strap);
+      }
+      for (let i = 0; i < 3; i++) {
+        const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.13, 0.05), fab);
+        pouch.position.set((i - 1) * 0.1, -0.04, 0.16);
+        item.add(pouch);
+      }
+      const tag = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.035, 0.01), new THREE.MeshStandardMaterial({ color: 0x3a8cff, emissive: 0x3a8cff, emissiveIntensity: 0.4, roughness: 0.5 }));
+      tag.position.set(0, 0.12, 0.145);
+      item.add(tag);
     } else if (this.type === 'ammo') {
       const box = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.26, 0.26), new THREE.MeshStandardMaterial({ color: 0x4e5a3a, roughness: 0.6, metalness: 0.3 }));
-      const st = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.05, 0.27), neon(0xffd040, 3));
+      const st = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.05, 0.27), new THREE.MeshStandardMaterial({ color: 0xd8b030, roughness: 0.55 }));
       item.add(box, st);
     } else if (this.type === 'grenade') {
       // equipment pouch: refills one charge of every ability

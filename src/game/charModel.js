@@ -19,8 +19,8 @@ export function skinMaterials(skin, teamColor = null) {
     }),
     suit: new THREE.MeshStandardMaterial({ color: skin.secondary, map: fabT.map, normalMap: fabT.normalMap, roughness: 0.9, metalness: 0.05 }),
     dark: new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.55, metalness: 0.6, side: THREE.DoubleSide }),
-    accent: new THREE.MeshStandardMaterial({ color: 0x000000, emissive: accent, emissiveIntensity: 3.2, roughness: 0.3 }),
-    visor: new THREE.MeshStandardMaterial({ color: 0x050608, emissive: accent, emissiveIntensity: 1.15, metalness: 1, roughness: 0.08, envMapIntensity: 2, side: THREE.DoubleSide }),
+    accent: new THREE.MeshStandardMaterial({ color: 0x000000, emissive: accent, emissiveIntensity: 1.7, roughness: 0.3 }),
+    visor: new THREE.MeshStandardMaterial({ color: 0x050608, emissive: accent, emissiveIntensity: 0.55, metalness: 1, roughness: 0.08, envMapIntensity: 2, side: THREE.DoubleSide }),
   };
   m.armor.normalScale.set(0.6, 0.6);
   if (skin.prism) {
